@@ -684,6 +684,8 @@
     q('/api/media/' + mid).then(function (m) {
       var st = P.st = { m: m, mid: mid, name: name, offset: 0, sid: null, audio: audio != null ? audio : (m.defaultAudio || 0), sub: m.defaultSub };
       document.getElementById('ptitle').textContent = name + (m.season != null ? ' · S' + m.season + ' E' + m.episode : '');
+      var nb = document.getElementById('pnextb'); nb.hidden = !m.nextMedia;
+      if (m.nextMedia) nb.title = 'Episodul următor' + (m.nextMedia.episode != null ? ': E' + m.nextMedia.episode : '');
       var pa = document.getElementById('paudio');
       pa.innerHTML = (m.audio || []).map(function (a) { return '<option value="' + a.n + '"' + (a.n === st.audio ? ' selected' : '') + '>' + esc(a.label) + '</option>'; }).join('');
       subMenu();
@@ -809,6 +811,7 @@
     else if (e.key === 'ArrowRight') { e.preventDefault(); seekTo(curPos() + 10); }
     else if (e.key === 'ArrowLeft') { e.preventDefault(); seekTo(curPos() - 10); }
     else if (e.key === 'f') document.getElementById('pfs').click();
+    else if (e.key === 'n' || (e.key === 'N' && e.shiftKey)) playNext();
   });
   // trickplay: thumbnail above the scrubber (sheet = cols x rows frames, one every `interval` s)
   var thumb = document.getElementById('pthumb');
@@ -884,6 +887,7 @@
     play(nx.id, name, 0);
   }
   document.getElementById('pnext-go').onclick = playNext;
+  document.getElementById('pnextb').onclick = playNext;  // always there in a series (not only at the credits)
   document.getElementById('pnext-x').onclick = function () { if (P.st) P.st.nextDismissed = true; nextC.hidden = true; };
   setInterval(function () {
     if (P.st && !P.el.hidden && !P.v.paused) q('/api/progress', { body: { mediaId: P.st.mid, position: curPos(), duration: P.st.m.duration, sub: P.st.sub || null, subManual: !!P.st.manual, audio: P.st.audio } }).catch(function () {});
