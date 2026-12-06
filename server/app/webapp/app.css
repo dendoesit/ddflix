@@ -197,6 +197,8 @@ input.q{width:100%;font:500 18px var(--font);padding:14px 18px;border-radius:999
 
 /* player: trickplay thumbnail, skip intro, next episode */
 .pscw{position:relative;flex:1;display:flex}.pscw input{flex:1}
+.pseek .pb{background:#ffffff26;color:#fff;border:0;border-radius:999px;min-width:40px;height:36px;padding:0 10px;font:700 14px var(--font);cursor:pointer;flex:none}
+#vid{cursor:pointer}
 .pthumb{position:absolute;bottom:26px;left:0;padding:4px;background:#000d;border:2px solid #fff;border-radius:10px;text-align:center;pointer-events:none;z-index:4}
 .pthumb[hidden]{display:none}.pthumb .pti{background-repeat:no-repeat;border-radius:6px;max-width:42vw}
 .pthumb span{display:block;color:#fff;font:700 13px/20px var(--font)}

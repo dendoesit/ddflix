@@ -364,6 +364,21 @@ async def play(request):
             return jok({'mode': 'direct', 'url': '/api/media/%d/file' % f['id'], 'offset': 0, 'start': start, 'duration': f['duration']})
         if f['vcodec'] not in ('h264', 'hevc'):
             return jerr(415, 'Formatul video nu se poate reda în browser')
+        if old:
+            drop_session(old)
+        segs = db.jl(f['kf'], None) if f['vcodec'] == 'h264' and not f['live'] else None
+        if segs:
+            # a complete VOD playlist (the TV path: keyframe-cut segments, remuxed on demand): the player knows the whole
+            # duration and seeks anywhere by itself. The growing event playlist below only showed what was made so far.
+            pl = {'mode': 'remux', 'video': 'copy', 'audio': 'aac', 'height': f['height'], 'audio_n': n if n < len(au) else 0,
+                  'reasons': ['web']}
+            sid = secrets.token_hex(16)
+            SESS[sid] = {'mid': f['id'], 'path': src(f), 'plan': pl, 'segs': segs, 'last': time.time(), 'dur': f['duration'] or 0}
+            gc_sessions()
+            return jok({'mode': 'remux', 'sid': sid, 'url': '/s/%s/master.m3u8' % sid, 'offset': 0, 'vod': True, 'start': start,
+                        'duration': f['duration']})
+        if not f['live']:
+            asyncio.ensure_future(library.ensure_kf(f['id']))  # next time: the VOD playlist
         sid = secrets.token_hex(16)
         w = WEB[sid] = WebSess(sid, f, start, n if n < len(au) else 0)
         await w.run()
@@ -523,19 +538,41 @@ async def hls(request):
     return web.Response(body=out, headers={'Content-Type': 'video/mp2t', 'Cache-Control': 'private, max-age=3600'})
 
 
+class _Run:
+    """One ffmpeg of a Remux session, from segment start_i onwards."""
+
+    def __init__(self, d, start_i):
+        self.dir, self.start_i = d, start_i
+        self.proc = None
+        self.paused = False
+        self.last = time.time()
+
+    def running(self):
+        return self.proc is not None and self.proc.returncode is None
+
+    def kill(self):
+        if self.running():
+            try:
+                self.proc.send_signal(18)  # SIGCONT so it can exit
+                self.proc.kill()
+            except ProcessLookupError:
+                pass
+        import shutil
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+
 class Remux:
-    """One ffmpeg per session: video copy + AAC, cut by the segment muxer exactly at the indexed keyframes.
-    Timestamps stay original (-copyts), segments are identified by their start time (segment_list csv),
-    the process is paused when it runs too far ahead and restarted on seeks."""
+    """Video copy + AAC, cut by the segment muxer exactly at the indexed keyframes. Timestamps stay original (-copyts),
+    segments are identified by their start time (segment_list csv), a run is paused when it gets too far ahead.
+    A seek far away starts a new run; the previous one is kept (at most RUNS), so a late request for the old position
+    (still in flight when the player seeked) cannot kill the run the player is now waiting for."""
     AHEAD = 8
+    RUNS = 2
 
     def __init__(self, sid, s):
         self.sid, self.s = sid, s
-        self.proc = None
-        self.dir = None
-        self.run = 0
-        self.start_i = -1
-        self.paused = False
+        self.runs = []
+        self.n = 0
         self.starts = [a for a, _ in s['segs']]
 
     def _index(self, t):
@@ -552,13 +589,11 @@ class Remux:
             best = lo - 1
         return best if abs(self.starts[best] - t) < 0.6 else None
 
-    def done(self):
-        """index -> file path for completed segments of the current run."""
+    def done(self, r):
+        """index -> file path for completed segments of run r."""
         out = {}
-        if not self.dir:
-            return out
         try:
-            with open(os.path.join(self.dir, 'list.csv')) as f:
+            with open(os.path.join(r.dir, 'list.csv')) as f:
                 for line in f:
                     a = line.strip().split(',')
                     if len(a) >= 2:
@@ -566,33 +601,33 @@ class Remux:
                             i = self._index(float(a[1]))
                         except ValueError:
                             continue
-                        fp = os.path.join(self.dir, a[0])
-                        if i is not None and i >= self.start_i and os.path.exists(fp):
+                        fp = os.path.join(r.dir, a[0])
+                        if i is not None and i >= r.start_i and os.path.exists(fp):
                             out[i] = fp
         except OSError:
             pass
         return out
 
     def kill(self):
-        if self.proc and self.proc.returncode is None:
-            try:
-                self.proc.send_signal(18)  # SIGCONT so it can exit
-                self.proc.kill()
-            except ProcessLookupError:
-                pass
-        self.proc = None
-        if self.dir:
-            import shutil
-            shutil.rmtree(self.dir, ignore_errors=True)
-            self.dir = None
+        for r in self.runs:
+            r.kill()
+        self.runs = []
 
     async def start(self, i):
-        self.kill()
-        self.run += 1
-        base = os.path.join(config.DATA_DIR, 'stream')
-        self.dir = os.path.join(base, '%s_%d' % (self.sid, self.run))
-        os.makedirs(self.dir, exist_ok=True)
-        self.start_i = i
+        self.n += 1
+        r = _Run(os.path.join(config.DATA_DIR, 'stream', '%s_%d' % (self.sid, self.n)), i)
+        os.makedirs(r.dir, exist_ok=True)
+        old = sorted(self.runs, key=lambda x: x.last)
+        while len(old) >= self.RUNS:
+            old.pop(0).kill()
+        for x in old:  # the kept run waits (paused) in case the player comes back to it; it must not fill the disk meanwhile
+            if x.running() and not x.paused:
+                try:
+                    x.proc.send_signal(19)
+                    x.paused = True
+                except ProcessLookupError:
+                    pass
+        self.runs = old + [r]
         pl = self.s['plan']
         f = media_file(self.s['mid'])
         bsf = 'hevc_mp4toannexb' if f and f['vcodec'] == 'hevc' else 'h264_mp4toannexb'
@@ -601,22 +636,22 @@ class Remux:
                 '-map', '0:v:0', '-map', '0:a:%d?' % pl.get('audio_n', 0), '-sn', '-dn', '-c:v', 'copy', '-bsf:v', bsf,
                 '-c:a', 'aac', '-ac', '2', '-b:a', '192k', '-ar', '48000', '-muxdelay', '0', '-muxpreload', '0',
                 '-f', 'segment', '-segment_format', 'mpegts', '-segment_times', times, '-reset_timestamps', '0',
-                '-segment_list', os.path.join(self.dir, 'list.csv'), '-segment_list_type', 'csv',
-                os.path.join(self.dir, 's%05d.ts')]
-        self.proc = await asyncio.create_subprocess_exec(*args, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE)
-        self.paused = False
+                '-segment_list', os.path.join(r.dir, 'list.csv'), '-segment_list_type', 'csv',
+                os.path.join(r.dir, 's%05d.ts')]
+        r.proc = await asyncio.create_subprocess_exec(*args, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE)
+        return r
 
-    def _pace(self, i, done):
-        if not self.proc or self.proc.returncode is not None:
+    def _pace(self, r, i, done):
+        if not r.running():
             return
         ahead = max(done) - i if done else 0
         try:
-            if ahead > self.AHEAD and not self.paused:
-                self.proc.send_signal(19)  # SIGSTOP
-                self.paused = True
-            elif ahead <= self.AHEAD // 2 and self.paused:
-                self.proc.send_signal(18)  # SIGCONT
-                self.paused = False
+            if ahead > self.AHEAD and not r.paused:
+                r.proc.send_signal(19)  # SIGSTOP
+                r.paused = True
+            elif ahead <= self.AHEAD // 2 and r.paused:
+                r.proc.send_signal(18)  # SIGCONT
+                r.paused = False
         except ProcessLookupError:
             pass
         # free disk: drop segments well behind the player
@@ -628,31 +663,37 @@ class Remux:
                     pass
 
     async def get(self, i):
-        done = self.done()
-        running = self.proc is not None and self.proc.returncode is None
-        if i not in done:
-            near = running and self.start_i <= i <= (max(done) if done else self.start_i) + 3
-            if not near:
-                await self.start(i)
+        r = None
+        for x in self.runs:
+            d = self.done(x)
+            if i in d or (x.running() and x.start_i <= i <= (max(d) if d else x.start_i) + 3):
+                r = x
+                break
+        if r is None:
+            r = await self.start(i)
+        r.last = time.time()
         t0 = time.time()
         while time.time() - t0 < 40:
-            done = self.done()
-            self._pace(i, done)
+            if r not in self.runs:
+                return None  # replaced (session closed)
+            done = self.done(r)
+            self._pace(r, i, done)
             if i in done and os.path.exists(done[i]):
+                r.last = time.time()
                 return done[i]
-            if self.proc is None or self.proc.returncode is not None:
+            if not r.running():
                 # finished: the last segment is not listed until exit; check once more
-                done = self.done()
+                done = self.done(r)
                 if i in done:
                     return done[i]
-                if self.proc and self.proc.returncode not in (0, None):
-                    err = (await self.proc.stderr.read()).decode(errors='ignore')
+                if r.proc and r.proc.returncode not in (0, None):
+                    err = (await r.proc.stderr.read()).decode(errors='ignore')
                     log.warning('remux %s failed: %s', self.sid[:6], config.mask(err)[-300:])
                 return None
-            if self.paused:
+            if r.paused:
                 try:
-                    self.proc.send_signal(18)
-                    self.paused = False
+                    r.proc.send_signal(18)
+                    r.paused = False
                 except ProcessLookupError:
                     pass
             await asyncio.sleep(0.15)

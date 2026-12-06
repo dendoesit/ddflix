@@ -44,7 +44,9 @@
       });
   }
   function img(kind, imdb, w) { return API + '/img/' + kind + '/' + encodeURIComponent(imdb) + '?t=' + encodeURIComponent(TOKEN) + (w ? '&w=' + w : ''); }
-  function authUrl(p) { return API + p + (p.indexOf('?') >= 0 ? '&' : '?') + 't=' + encodeURIComponent(TOKEN); }
+  // media URLs (video, subtitles, thumbnails) carry the token AND the profile: without the profile the server falls back to the
+  // device's default one (kids, for a web login), which is not allowed to see adult titles -> 404 on every subtitle
+  function authUrl(p) { return API + p + (p.indexOf('?') >= 0 ? '&' : '?') + 't=' + encodeURIComponent(TOKEN) + (PROF && PROF.header && !/[?&]p=/.test(p) ? '&p=' + encodeURIComponent(PROF.header) : ''); }
   function fmtT(s) { s = Math.max(0, Math.floor(s || 0)); var h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, x = s % 60; return (h ? h + ':' + (m < 10 ? '0' : '') : '') + m + ':' + (x < 10 ? '0' : '') + x; }
   function gb(b) { return b ? (b / 1073741824).toFixed(1) + ' GB' : ''; }
   function logout() { TOKEN = ''; LS.del('dd_token'); setProf(null); route(); }
@@ -699,7 +701,7 @@
   function start_(at, audio) {
     var st = P.st; st.audio = audio;
     q('/api/play', { body: { mediaId: st.mid, start: at, audio: audio, web: true, replace: st.sid || undefined } }).then(function (d) {
-      st.sid = d.sid; st.offset = d.offset || 0;
+      st.sid = d.sid; st.offset = d.offset || 0; st.vod = !!d.vod || d.mode === 'direct';
       if (P.hls) { P.hls.destroy(); P.hls = null; }
       var url = d.mode === 'direct' ? authUrl(d.url) : API + d.url;
       if (d.lite && !st.liteSaid) { st.liteSaid = true; toast('Copie ușoară pentru internet (ești în afara casei)'); }
@@ -708,10 +710,14 @@
       if (d.mode === 'direct' || (appleNative && v.canPlayType('application/vnd.apple.mpegurl')) || !(window.Hls && Hls.isSupported())) {
         v.src = url;
       } else {
-        P.hls = new Hls({ maxBufferLength: 30 }); P.hls.loadSource(url); P.hls.attachMedia(v);
+        P.hls = new Hls({ maxBufferLength: 30, startPosition: d.vod && at ? at : -1, fragLoadingTimeOut: 45000 }); P.hls.loadSource(url); P.hls.attachMedia(v);
         P.hls.on(Hls.Events.ERROR, function (_, e) { if (e.fatal) toast(d.hevc ? 'Browserul nu suportă HEVC: încearcă Safari / iPhone / Edge' : 'Eroare la redare'); });
       }
-      if (d.mode === 'direct' && at) v.currentTime = at;
+      // a complete playlist / file: the player itself goes to the position (whole duration known, seeks anywhere)
+      if (at && (d.mode === 'direct' || (d.vod && !P.hls))) {
+        var go = function () { v.removeEventListener('loadedmetadata', go); v.currentTime = at; };
+        if (v.readyState >= 1) go(); else v.addEventListener('loadedmetadata', go);
+      }
       v.play().catch(function () { /* autoplay blocked: user taps play */ });
       loadSub();
     }, function (e) { toast(e.message); });
@@ -775,7 +781,35 @@
     v.appendChild(tr); tr.track.mode = 'showing'; setTimeout(function () { if (tr.parentNode) tr.track.mode = 'showing'; }, 50);
   }
   var scrub = document.getElementById('pscrub'), dragging = false, SMAX = 1000;
-  function seekTo(t) { var st = P.st; if (!st) return; if (st.sid) start_(t, st.audio); else P.v.currentTime = t; }
+  function seekTo(t) {
+    var st = P.st; if (!st) return;
+    t = Math.max(0, Math.min(t, (st.m.duration || t + 1) - 1));
+    if (st.vod) P.v.currentTime = t;  // the whole episode is in the playlist: a normal seek
+    else start_(t, st.audio);  // growing stream (still downloading): restart it at t
+  }
+  // own controls (the browser's bar only knew the part made so far)
+  var playB = document.getElementById('pplay');
+  function playPause() { if (P.v.paused) P.v.play().catch(function () {}); else P.v.pause(); }
+  playB.onclick = playPause;
+  P.v.addEventListener('click', playPause);
+  P.v.addEventListener('play', function () { playB.textContent = '❚❚'; playB.setAttribute('aria-label', 'Pauză'); });
+  P.v.addEventListener('pause', function () { playB.textContent = '▶'; playB.setAttribute('aria-label', 'Redă'); });
+  document.getElementById('pback').onclick = function () { seekTo(curPos() - 10); };
+  document.getElementById('pfwd').onclick = function () { seekTo(curPos() + 10); };
+  document.getElementById('pfs').onclick = function () {
+    var el = P.el, d = document;
+    if (d.fullscreenElement || d.webkitFullscreenElement) (d.exitFullscreen || d.webkitExitFullscreen).call(d);
+    else if (el.requestFullscreen) el.requestFullscreen().catch(function () {});
+    else if (el.webkitRequestFullscreen) el.webkitRequestFullscreen();
+    else if (P.v.webkitEnterFullscreen) P.v.webkitEnterFullscreen();  // iPhone: only the video itself goes full screen
+  };
+  document.addEventListener('keydown', function (e) {
+    if (!P.st || P.el.hidden || /INPUT|SELECT|TEXTAREA/.test((e.target && e.target.tagName) || '')) return;
+    if (e.key === ' ' || e.key === 'k') { e.preventDefault(); playPause(); }
+    else if (e.key === 'ArrowRight') { e.preventDefault(); seekTo(curPos() + 10); }
+    else if (e.key === 'ArrowLeft') { e.preventDefault(); seekTo(curPos() - 10); }
+    else if (e.key === 'f') document.getElementById('pfs').click();
+  });
   // trickplay: thumbnail above the scrubber (sheet = cols x rows frames, one every `interval` s)
   var thumb = document.getElementById('pthumb');
   function showThumb(t, frac) {

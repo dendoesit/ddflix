@@ -173,7 +173,8 @@ async def job():
     schema()
     if not _prefs['ok']:  # qBittorrent keeps its resume data fresh (default: hourly -> a crash/restart re-downloads up to an hour)
         try:
-            await _q(lambda q: q.call('POST', 'app/setPreferences', data={'json': json.dumps({'save_resume_data_interval': 1})}))
+            await _q(lambda q: q.call('POST', 'app/setPreferences', data={'json': json.dumps({'save_resume_data_interval': 1, 'announce_to_all_tiers': True,
+                                                                                     'announce_to_all_trackers': True})}))
             _prefs['ok'] = True
         except Exception as e:
             log.info('qbt prefs: %s', config.mask(e)[:120])
@@ -183,6 +184,7 @@ async def job():
     except Exception:
         return
     await prioritize(ts)
+    await unstarve(ts)
     rows = {r['hash']: r for r in db.q('SELECT * FROM download')}
     active = {}
     for t in ts:
@@ -203,6 +205,25 @@ async def job():
             await offer(h, t, row)
         except Exception as e:
             log.warning('live %s: %s', h[:8], config.mask(e)[:150])
+
+
+_reann = {}
+
+
+async def unstarve(ts):
+    """A download connected to almost none of the seeders the trackers report (behind CGNAT nobody can connect to us,
+    so only the seeders we reach ourselves count): ask the trackers for fresh peers, at most every 3 minutes."""
+    now = time.time()
+    hs = [t['hash'] for t in ts if t.get('state') in ('downloading', 'stalledDL', 'metaDL') and (t.get('num_seeds') or 0) < 3
+          and (t.get('num_complete') or 0) >= 5 and (t.get('dlspeed') or 0) < 2 * 1024 * 1024 and now - _reann.get(t['hash'], 0) > 180]
+    if hs:
+        for h in hs:
+            _reann[h] = now
+        try:
+            await _q(lambda q: q.call('POST', 'torrents/reannounce', data={'hashes': '|'.join(hs)}))
+            log.info('few seeders connected: re-announced %d download(s)', len(hs))
+        except Exception as e:
+            log.info('reannounce: %s', config.mask(e)[:120])
 
 
 async def offer(h, t, row):
