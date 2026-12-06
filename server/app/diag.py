@@ -152,5 +152,6 @@ def library_info():
 
 async def snapshot():
     probs = [{'at': int(t), 'src': n, 'level': lv, 'msg': m} for t, n, lv, m in reversed(PROBLEMS)][:80]
-    return {'at': int(time.time()), 'host': host(), 'remote': remote(), 'downloads': await downloads(),
+    from . import lite
+    return {'at': int(time.time()), 'host': host(), 'remote': remote(), 'downloads': await downloads(), 'lite': lite.stats(),
             'playback': playback(), 'library': library_info(), 'jobs': JOBS, 'problems': probs}

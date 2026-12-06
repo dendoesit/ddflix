@@ -6,7 +6,7 @@ import time
 
 from aiohttp import web
 
-from . import admin, auth, diag, catalog, config, db, discover, extra, filelist, library, markers, play, live, rss, subs
+from . import admin, auth, diag, lite, catalog, config, db, discover, extra, filelist, library, markers, play, live, rss, subs
 
 log = logging.getLogger('main')
 STATIC = os.path.join(os.path.dirname(__file__), 'static')
@@ -63,6 +63,7 @@ def make_app():
     from . import cert
     cert.schema()
     subs.schema()
+    lite.schema()
     live.schema()
     app = web.Application(middlewares=[auth.guard], client_max_size=2 * 1024 * 1024)
     auth.routes(app)
@@ -70,6 +71,7 @@ def make_app():
     extra.routes(app)
     markers.routes(app)
     play.routes(app)
+    lite.routes(app)
     filelist.routes(app)
     admin.routes(app)
     app.router.add_get('/', index)

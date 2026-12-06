@@ -8,22 +8,18 @@
   var qsApi = (location.search.match(/[?&]api=([^&]+)/) || [])[1];
   if (qsApi) { LS.set('dd_api', decodeURIComponent(qsApi)); history.replaceState(null, '', location.pathname + location.hash); }
   var SAME = /^\/web\//.test(location.pathname);
-  // server addresses: DIRECT = the home server's own HTTPS port (router port forward, full speed; learned from /api/where),
-  // FUNNEL = Tailscale Funnel (always works, far too slow for video) -> only the fallback
-  var FUNNEL = (qsApi ? decodeURIComponent(qsApi) : window.DDFLIX_API || LS.get('dd_api') || '').replace(/\/$/, '');
-  var DIRECT = Date.now() - (+(LS.get('dd_direct_bad') || 0)) > 3600000 ? (LS.get('dd_direct') || window.DDFLIX_DIRECT || '') : '';
-  var API = SAME ? location.origin : (DIRECT || FUNNEL);
-  // at home -> the home server's own copy of this app (a top-level http navigation is allowed from https); away -> the
-  // direct address once the server reports one. ?stay=1 skips the check.
+  // the server's public address = Tailscale Funnel (config.js). A direct address (router port) cannot work: the home is
+  // behind the ISP's CGNAT. Copies of this app from the attempt may have saved one: drop it, or login would hang on it.
+  LS.del('dd_direct'); LS.del('dd_direct_bad');
+  var API = SAME ? location.origin : (qsApi ? decodeURIComponent(qsApi) : window.DDFLIX_API || LS.get('dd_api') || '').replace(/\/$/, '');
+  // at home -> the home server's own copy of this app (fast, no Tailscale; a top-level http navigation is allowed from
+  // https). ?stay=1 skips the check.
   if (!SAME && API && !/[?&]stay=1/.test(location.search) && window.fetch) {
     var wc = typeof AbortController !== 'undefined' ? new AbortController() : null;
-    if (wc) setTimeout(function () { wc.abort(); }, API === DIRECT ? 8000 : 40000);
+    if (wc) setTimeout(function () { wc.abort(); }, 40000);
     fetch(API + '/api/where', { signal: wc ? wc.signal : undefined }).then(function (r) { return r.json(); }).then(function (d) {
-      if (d && d.home && /^http:\/\//.test(d.lan || '')) { location.replace(d.lan + location.hash); return; }
-      if (d && /^https:\/\//.test(d.direct || '') && d.direct !== API && Date.now() - (+(LS.get('dd_direct_bad') || 0)) > 3600000) { LS.set('dd_direct', d.direct); LS.del('dd_direct_bad'); location.reload(); }
-    }).catch(function () {
-      if (API === DIRECT && DIRECT) { LS.set('dd_direct_bad', String(Date.now())); location.reload(); }  // direct port not reachable from here
-    });
+      if (d && d.home && /^http:\/\//.test(d.lan || '')) location.replace(d.lan + location.hash);
+    }).catch(function () { /* stay */ });
   }
   var TOKEN = LS.get('dd_token') || '';
   var PROF = null;  // {id, name, kind, avatar, header}
@@ -520,6 +516,7 @@
       out += '<section class="set"><h2>Acces din afara casei</h2>' +
         row('Direct (rapid)', r.direct ? esc(r.direct) : 'nu e pornit', !!r.direct) +
         row('Certificat', r.cert ? esc(r.cert.host) + ' · expiră ' + esc(r.cert.notAfter || '') : 'lipsește', !!r.cert) +
+        (d.lite ? row('Copii ușoare (PC)', d.lite.ready + ' gata (' + B(d.lite.bytes) + ' din ' + Math.round(d.lite.capGB) + ' GB) · ' + d.lite.waiting + ' de făcut' + (d.lite.working ? ' · ' + d.lite.working + ' în lucru' : ''), d.lite.waiting === 0 ? true : null) : '') +
         row('Funnel (rezervă)', esc(f.state || '?') + (f.url ? ' · ' + esc(f.url.replace(/^https:\/\//, '')) : ''), f.state === 'running') +
         (net.UDP ? row('Tailscale: UDP / IPv6', esc(net.UDP) + ' / ' + esc(net.IPv6 || '?'), net.UDP === 'true' ? true : false) +
           row('Tailscale: NAT greu', esc(net.MappingVariesByDestIP || '?') + ' (true = doar prin releu)', net.MappingVariesByDestIP === 'false' ? true : net.MappingVariesByDestIP === 'true' ? false : null) +
@@ -705,6 +702,7 @@
       st.sid = d.sid; st.offset = d.offset || 0;
       if (P.hls) { P.hls.destroy(); P.hls = null; }
       var url = d.mode === 'direct' ? authUrl(d.url) : API + d.url;
+      if (d.lite && !st.liteSaid) { st.liteSaid = true; toast('Copie ușoară pentru internet (ești în afara casei)'); }
       var v = P.v;
       var ua = navigator.userAgent, appleNative = /iPhone|iPad|iPod/.test(ua) || (/Safari/.test(ua) && !/Chrome|Chromium|Edg|Android/.test(ua));
       if (d.mode === 'direct' || (appleNative && v.canPlayType('application/vnd.apple.mpegurl')) || !(window.Hls && Hls.isSupported())) {

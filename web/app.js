@@ -516,6 +516,7 @@
       out += '<section class="set"><h2>Acces din afara casei</h2>' +
         row('Direct (rapid)', r.direct ? esc(r.direct) : 'nu e pornit', !!r.direct) +
         row('Certificat', r.cert ? esc(r.cert.host) + ' · expiră ' + esc(r.cert.notAfter || '') : 'lipsește', !!r.cert) +
+        (d.lite ? row('Copii ușoare (PC)', d.lite.ready + ' gata (' + B(d.lite.bytes) + ' din ' + Math.round(d.lite.capGB) + ' GB) · ' + d.lite.waiting + ' de făcut' + (d.lite.working ? ' · ' + d.lite.working + ' în lucru' : ''), d.lite.waiting === 0 ? true : null) : '') +
         row('Funnel (rezervă)', esc(f.state || '?') + (f.url ? ' · ' + esc(f.url.replace(/^https:\/\//, '')) : ''), f.state === 'running') +
         (net.UDP ? row('Tailscale: UDP / IPv6', esc(net.UDP) + ' / ' + esc(net.IPv6 || '?'), net.UDP === 'true' ? true : false) +
           row('Tailscale: NAT greu', esc(net.MappingVariesByDestIP || '?') + ' (true = doar prin releu)', net.MappingVariesByDestIP === 'false' ? true : net.MappingVariesByDestIP === 'true' ? false : null) +
@@ -701,6 +702,7 @@
       st.sid = d.sid; st.offset = d.offset || 0;
       if (P.hls) { P.hls.destroy(); P.hls = null; }
       var url = d.mode === 'direct' ? authUrl(d.url) : API + d.url;
+      if (d.lite && !st.liteSaid) { st.liteSaid = true; toast('Copie ușoară pentru internet (ești în afara casei)'); }
       var v = P.v;
       var ua = navigator.userAgent, appleNative = /iPhone|iPad|iPod/.test(ua) || (/Safari/.test(ua) && !/Chrome|Chromium|Edg|Android/.test(ua));
       if (d.mode === 'direct' || (appleNative && v.canPlayType('application/vnd.apple.mpegurl')) || !(window.Hls && Hls.isSupported())) {

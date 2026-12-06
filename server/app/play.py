@@ -352,6 +352,12 @@ async def play(request):
         web_gc()
         au = streams(f, 'audio')
         n = int(b.get('audio') or 0)
+        # away from home (public route, ~6-20 Mbit/s): the light copy made by the home PC, when there is one
+        from . import auth, lite
+        lr = lite.ready(f['id'])
+        if lr and (auth.is_public(request) or b.get('lite')) and not b.get('original') and n == (lr['audio_n'] or 0):
+            return jok({'mode': 'direct', 'url': '/api/media/%d/lite' % f['id'], 'offset': 0, 'start': start, 'duration': f['duration'],
+                        'lite': True})
         ext = os.path.splitext(f['path'])[1].lower()
         acodec = (au[n].get('codec_name') if n < len(au) else '') or ''
         if ext in ('.mp4', '.m4v') and f['vcodec'] == 'h264' and acodec in ('aac', 'mp3') and n == 0:
