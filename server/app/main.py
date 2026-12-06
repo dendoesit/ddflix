@@ -84,6 +84,13 @@ def make_app():
         app.router.add_get('/web', web_redirect)
         app.router.add_get('/web/', web_index)
         app.router.add_static('/web/', WEBAPP)
+
+        async def web_no_stale(request, response):
+            # app.js / app.css must never be taken from the browser cache without asking (an old app.js against a new server
+            # broke seeking and subtitles); an unchanged file still costs only a 304
+            if request.path.startswith('/web/') and request.path.endswith(('.js', '.css', '.html')):
+                response.headers['Cache-Control'] = 'no-cache'
+        app.on_response_prepare.append(web_no_stale)
     app.router.add_static('/static/', STATIC)
     app.on_startup.append(start_jobs)
     app.on_cleanup.append(stop_jobs)

@@ -107,6 +107,8 @@ def next_up(files, pid):
 
 def allowed_imdb(request, imdb):
     t = db.q1('SELECT * FROM title WHERE imdb=?', (imdb,))
+    if t and request.get('web') and not request.get('profile_explicit'):
+        return True  # the web app's own login (admin password); kids are limited through the profile the app sends
     return bool(t) and catalog.allowed(request['profile'], t)
 
 
@@ -134,6 +136,27 @@ def audio_list(f):
     return out
 
 
+_SUBOK = {}
+
+
+def sub_ok(f, key):
+    """False only when the track was already converted and has no cues (a broken / empty track). Not converted yet = True
+    (it is converted on first use, right after the download for embedded ones)."""
+    out = os.path.join(config.DATA_DIR, 'subs', '%d_%s.vtt' % (f['id'], key))
+    try:
+        st = os.stat(out)
+    except OSError:
+        return True
+    k = (out, st.st_mtime, st.st_size)
+    if k not in _SUBOK:
+        if st.st_size > 200000:
+            _SUBOK[k] = True
+        else:
+            with open(out, encoding='utf-8', errors='replace') as fh:
+                _SUBOK[k] = '-->' in fh.read()
+    return _SUBOK[k]
+
+
 def sub_list(f):
     out = []
     for s in streams(f, 'subtitle'):
@@ -144,12 +167,16 @@ def sub_list(f):
         text = s.get('codec_name') in TEXT_SUBS
         if not text or f['live']:  # image subs can't be drawn; embedded ones of a downloading file need the whole file
             continue  # image subs (PGS/VobSub) cannot be shown by the TV overlay
+        if not sub_ok(f, 'i%d' % s['index']):
+            continue  # already extracted and empty / broken: not offered
         out.append({'key': 'i%d' % s['index'], 'lang': lang, 'forced': bool(disp.get('forced')) or 'forced' in title.lower(),
                     'sdh': bool(disp.get('hearing_impaired')) or 'sdh' in title.lower(), 'text': True,
                     'label': LANG.get(lang, lang.upper()) + (' · ' + title if title else ''), 'src': 'embedded', 'group': 'main'})
     from . import subs
     seen = {}
     for p in db.jl(f['ext_subs'], []) or []:
+        if not os.path.exists(p) or not sub_ok(f, subs.key_of(p)):
+            continue
         n = os.path.basename(p).lower()
         lang = ext_lang(p)
         lbl = LANG.get(lang, lang.upper()) + (' · SDH' if 'sdh' in n else '') + (' · forțată' if 'forced' in n else '')
@@ -366,7 +393,8 @@ async def play(request):
             return jerr(415, 'Formatul video nu se poate reda în browser')
         if old:
             drop_session(old)
-        segs = db.jl(f['kf'], None) if f['vcodec'] == 'h264' and not f['live'] else None
+        # only a player that says it handles the whole-episode playlist (an old, cached app.js would play it from 0:00)
+        segs = db.jl(f['kf'], None) if b.get('vod') and f['vcodec'] == 'h264' and not f['live'] else None
         if segs:
             # a complete VOD playlist (the TV path: keyframe-cut segments, remuxed on demand): the player knows the whole
             # duration and seeks anywhere by itself. The growing event playlist below only showed what was made so far.

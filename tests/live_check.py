@@ -269,7 +269,14 @@ def playback(lib):
             req('/api/play/%s/stop' % pj['sid'], 'POST', {}, ADULT)
         rec(ok, 'play', '%s: TV start at %ds (%s)' % (name, start, pj.get('mode')), detail)
         # web (browser / phone): ffmpeg fMP4 remux
-        p = req('/api/play', 'POST', {'mediaId': mid, 'start': start, 'audio': 0, 'web': True}, ADULT, timeout=60)
+        # an older (cached) web app does not send vod: it must get the growing stream that starts at `start`, not a whole-episode
+        # playlist it would play from 0:00
+        old = req('/api/play', 'POST', {'mediaId': mid, 'start': start, 'audio': 0, 'web': True}, ADULT, timeout=60)
+        oj = old['json'] or {}
+        if old['status'] == 200:
+            rec(not oj.get('vod'), 'play', '%s: old web app (no vod flag) gets a stream from the position' % name, oj)
+            req('/api/play/%s/stop' % oj.get('sid'), 'POST', {}, ADULT)
+        p = req('/api/play', 'POST', {'mediaId': mid, 'start': start, 'audio': 0, 'web': True, 'vod': True}, ADULT, timeout=60)
         pj = p['json'] or {}
         if p['status'] == 415:
             rec(True, 'play', '%s: web says the codec cannot play in a browser (415)' % name)

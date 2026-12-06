@@ -700,7 +700,7 @@
   function curPos() { return P.st ? P.st.offset + (P.v.currentTime || 0) : 0; }
   function start_(at, audio) {
     var st = P.st; st.audio = audio;
-    q('/api/play', { body: { mediaId: st.mid, start: at, audio: audio, web: true, replace: st.sid || undefined } }).then(function (d) {
+    q('/api/play', { body: { mediaId: st.mid, start: at, audio: audio, web: true, vod: true, replace: st.sid || undefined } }).then(function (d) {
       st.sid = d.sid; st.offset = d.offset || 0; st.vod = !!d.vod || d.mode === 'direct';
       if (P.hls) { P.hls.destroy(); P.hls = null; }
       var url = d.mode === 'direct' ? authUrl(d.url) : API + d.url;
