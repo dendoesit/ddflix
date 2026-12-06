@@ -1,11 +1,12 @@
 """Cards, home, browse, title, search, My List, ratings, recent, images."""
 import json
+import os
 import random
 import time
 
 from aiohttp import web
 
-from . import db, discover, filelist, library
+from . import config, db, discover, filelist, library
 from .util import body, jerr, jok
 
 KIDS_GENRES = {'Animation', 'Family', 'Kids'}
@@ -74,6 +75,15 @@ def allowed(profile, t):
     return mx > 7 or 'Animation' in g
 
 
+def no_image(kind, imdb):
+    """True when that picture was looked for and does not exist (empty cache file): the apps show the name instead."""
+    fn = os.path.join(config.DATA_DIR, 'img', kind, imdb + '.img')
+    try:
+        return os.path.getsize(fn) == 0
+    except OSError:
+        return False
+
+
 def card(t, a, prog=None):
     a = a or {}
     w, hdr = a.get('w', 0), a.get('hdr')
@@ -81,7 +91,7 @@ def card(t, a, prog=None):
     real = t['imdb'].startswith('tt')
     out = {'imdb': t['imdb'], 'type': t['type'] or 'movie', 'name': t['name'], 'nameRo': None, 'year': t['year'],
             'rating': t['imdb_rating'], 'genres': db.jl(t['genres'], []), 'tmdb': None, 'rt': None, 'mc': None,
-            'poster': real, 'backdrop': real, 'logo': real and bool(t['logo_url']), 'labels': labels, 'has4k': w >= 3000,
+            'poster': real and not no_image('poster', t['imdb']), 'backdrop': real and not no_image('backdrop', t['imdb']), 'logo': real and bool(t['logo_url']), 'labels': labels, 'has4k': w >= 3000,
             'dv': hdr == 'dovi', 'hdr': bool(hdr), 'atmos': False, 'ro': a.get('ro', False), 'rosub': a.get('rosub', False), 'fl': False,
             'new': bool(a.get('added')) and time.time() - a['added'] < 72 * 3600, 'newVersion': False,
             'downloading': False, 'progress': prog, 'certAge': t['cert_age'] if 'cert_age' in t.keys() else None, 'trailer': None, 'inLibrary': bool(a.get('n'))}
