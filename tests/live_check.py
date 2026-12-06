@@ -275,7 +275,9 @@ def playback(lib):
             rec(True, 'play', '%s: web says the codec cannot play in a browser (415)' % name)
             continue
         ok, detail = p['status'] == 200 and pj.get('url'), p.get('error') or pj
-        if ok and pj.get('mode') == 'remux':
+        if ok and pj.get('vod'):
+            ok, detail = web_vod_seeks(pj, m.get('duration') or 0)
+        elif ok and pj.get('mode') == 'remux':
             t0 = time.time()
             idx = read_m3u8(pj['url'], ADULT, 60)
             init = req(pj['url'].replace('index.m3u8', 'init.mp4'), headers=ADULT, raw=True) if idx else None
@@ -289,7 +291,54 @@ def playback(lib):
     return media
 
 
+def web_vod_seeks(pj, dur):
+    """Web playback of a complete file = the whole episode in one playlist: seek to 15:00, then back to 1:00 while a late
+    request for the old position is still in flight (it used to kill the new position's remux -> 40 s stall)."""
+    base = pj['url'].replace('master.m3u8', '')
+    idx = read_m3u8(base + 'index.m3u8', ADULT)
+    if not idx:
+        return False, 'no playlist'
+    durs = [float(x) for x in re.findall(r'#EXTINF:([0-9.]+)', idx)]
+    total = sum(durs)
+    if abs(total - dur) > 30:
+        return False, 'playlist covers %.0fs of %.0fs' % (total, dur)
+
+    def seg_at(t):
+        acc = 0.0
+        for k, d in enumerate(durs):
+            if acc + d > t:
+                return k
+            acc += d
+        return len(durs) - 1
+    out = []
+    a, b = seg_at(min(900, total * 0.6)), seg_at(60)
+    r = req(base + 'seg%05d.ts' % a, headers=ADULT, timeout=60, raw=True)
+    out.append(('15:00', r['status'], r['ms']))
+    with cf.ThreadPoolExecutor(2) as ex:
+        new = ex.submit(req, base + 'seg%05d.ts' % b, 'GET', None, ADULT, 60, True)
+        time.sleep(0.3)
+        stale = ex.submit(req, base + 'seg%05d.ts' % (a + 2), 'GET', None, ADULT, 60, True)
+        r2, r3 = new.result(), stale.result()
+    out.append(('back to 1:00', r2['status'], r2['ms']))
+    req('/api/play/%s/stop' % pj['sid'], 'POST', {}, ADULT)
+    ok = all(st == 200 and ms < 15000 for _, st, ms in out) and r3['status'] == 200
+    return ok, '%s; stale request %s' % (out, r3['status'])
+
+
 # ---------------------------------------------------------------- devices (TV path) + kids rules
+def adult_subtitle():
+    """(mediaId, subtitle key) of a title kids may not see."""
+    for row in (req('/api/home', headers=ADULT, timeout=60)['json'] or {}).get('rows') or []:
+        for it in row.get('items') or []:
+            if not set(it.get('genres') or []) & KIDS_BAD or not it.get('inLibrary', True):
+                continue
+            for f in (req('/api/playable/' + it['imdb'], headers=ADULT)['json'] or {}).get('files') or []:
+                m = req('/api/media/%d' % f['id'], headers=ADULT)['json'] or {}
+                if m.get('subs'):
+                    return m['id'], m['subs'][0]['key']
+    return None
+
+
 def device_checks(profs):
     kids = next((p for p in profs if p['kind'] == 'kids'), None)
     adult = next((p for p in profs if p['kind'] == 'adult'), None)
@@ -315,6 +364,16 @@ def device_checks(profs):
         K = dict(T, **{'X-Profile': '%d.%s' % (kids['id'], tk) if tk else str(kids['id'])})
         r = req('/api/profiles/%d/select' % adult['id'], 'POST', {}, K)
         rec(r['status'] == 200 or (adult.get('hasPin') and r['status'] == 403), 'kids', 'TV goes back from kids to the adult profile (no PIN needed)', r.get('json'))
+        # the device now defaults to kids (as a web login does): media URLs (video, subtitles) must carry the profile
+        adult_sub = adult_subtitle()
+        if adult_sub:
+            mid, key = adult_sub
+            u = '/api/media/%d/sub/%s.vtt?t=%s' % (mid, urllib.parse.quote(key), urllib.parse.quote(tok))
+            r = req(u + '&p=%d' % adult['id'], raw=True, timeout=90)
+            rec(r['status'] == 200 and b'-->' in r['body'], 'web', 'subtitle URL with the profile works on a kids-default device', r['status'])
+            webjs = open(os.path.join(ROOT, 'web', 'app.js'), encoding='utf-8').read()
+            m = re.search(r'function authUrl\(p\) \{(.*)', webjs)
+            rec(m and 'PROF.header' in m.group(1), 'web', 'web media URLs (authUrl) carry the profile')
         h = req('/api/home', headers=K, timeout=60)
         bad = [it['name'] for row in (h['json'] or {}).get('rows') or [] for it in row.get('items') or [] if set(it.get('genres') or []) & KIDS_BAD]
         rec(h['status'] == 200 and not bad, 'kids', 'kids home has no horror/crime/thriller/war', bad[:8])
