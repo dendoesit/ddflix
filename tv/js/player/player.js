@@ -292,11 +292,13 @@
     // seeking back well before the credits zone re-arms the card
     var zoneStart = mk.credits ? mk.credits.start : (dur ? dur - M.PILL : 1e9);
     if (C.upnextDismissed && t < zoneStart - 5) C.upnextDismissed = false;
+    // a pill already used in this episode never comes back (a seek may land a second before the marker end)
+    if (C.used && C.used[s.kind]) s = { kind: 'none' };
     var pill = s.kind === 'intro' || s.kind === 'recap' || s.kind === 'credits' ? s.kind : s.kind === 'nextpill' ? 'next' : null, sk = q('.p-skip');
     if (pill !== C.skipShown) {
       C.skipShown = pill; C.skipTo = s.to; C.skipArm = pill && pill !== 'next' ? Date.now() + 8000 : 0; // next pill: no focus steal, Up only
       if (pill) sk.textContent = BF.t(pill === 'intro' ? 'p.skipintro' : pill === 'recap' ? 'p.skiprecap' : pill === 'next' ? 'p.nextpill' : 'p.skipcredits');
-      sk.classList.toggle('on', !!pill);
+      sk.classList.toggle('on', !!pill); if (!pill) { sk.classList.remove('foc'); sk.classList.remove('dim'); }
       if (!pill && C.zone === 'skip') C.zone = 'timeline';
     }
     if (pill) { C.skipTo = s.to; paintSkip(); }
@@ -309,9 +311,10 @@
   function paintSkip() { var sk = q('.p-skip'), f = skipArmed(); sk.classList.toggle('foc', f); sk.classList.toggle('dim', !f); }
   function doSkip() {
     var st = P.st, kind = C.skipShown; if (!kind) return;
-    C.skipShown = null; q('.p-skip').classList.remove('on'); if (C.zone === 'skip') C.zone = 'timeline';
+    C.skipShown = null; C.used = C.used || {}; C.used[kind] = true;
+    var sk = q('.p-skip'); sk.classList.remove('on'); sk.classList.remove('foc'); sk.classList.remove('dim'); if (C.zone === 'skip') C.zone = 'timeline';
     if (kind === 'next') { playNext(false); return; }
-    if (kind === 'intro' || kind === 'recap' || C.skipTo != null) seekTo(C.skipTo);
+    if (kind === 'intro' || kind === 'recap' || C.skipTo != null) seekTo(C.skipTo + 0.5);
     else saveProgress(true).then(function () { P.close(); });
   }
   function upnext(auto) {
@@ -493,7 +496,7 @@
     if (P.st && !chained) P.close(true);
     if (!chained || !ui.firstChild) buildUi();
     box.className = 'on'; document.body.classList.add('p-open');
-    C.upnextDismissed = false; closeUn(false); C.skipShown = null; C.skipArm = 0; if (ui.firstChild) q('.p-skip').classList.remove('on'); C.pend = null; C.sheet = null; C.zone = 'buttons'; C.btn = 'pp';
+    C.upnextDismissed = false; closeUn(false); C.skipShown = null; C.skipArm = 0; C.used = {}; if (ui.firstChild) { var sk0 = q('.p-skip'); sk0.classList.remove('on'); sk0.classList.remove('foc'); sk0.classList.remove('dim'); } C.pend = null; C.sheet = null; C.zone = 'buttons'; C.btn = 'pp';
     q('.p-err').classList.remove('on');
     if (!localStorage.getItem('bf_q7')) { localStorage.removeItem('bf_quality'); localStorage.setItem('bf_q7', '1'); }
     var st = P.st = { sm: S.init(), pos: 0, duration: 0, paused: false, onClose: o.onClose, onEvent: o.onEvent, imdb: o.imdb, title: o.title, quality: o.quality || localStorage.getItem('bf_quality') || 'auto', sw: SW.init() };
