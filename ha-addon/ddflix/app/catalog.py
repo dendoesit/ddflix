@@ -367,11 +367,24 @@ async def title(request):
         discover.want_series(imdb)
         c['seasons'] = seasons_for(t)
         rels = filelist.releases(imdb)
+        # season packs: each episode's own progress / time left (a pack row has no single episode)
+        per_ep = {}
+        from . import live
+        for d in dls:
+            if d['state'] in ('downloading', 'queued', 'paused') and d['episode'] is None and d['id']:
+                try:
+                    for x in await live.files_progress(d['id']):
+                        if x['season'] is not None:
+                            per_ep[(x['season'], x['episode'])] = dict(d, progress=x['progress'], eta=x['eta'], speed=x['speed'], episode=x['episode'],
+                                                                       pack=True)
+                except Exception:
+                    pass
         for se in c['seasons']:
             se['packs'] = [r['id'] for r in rels if r['season'] == se['season'] and r['pack']]
             for ep in se['episodes']:
                 ep['versions'] = [r['id'] for r in rels if r['season'] == se['season'] and r['episode'] == ep['episode']]
-                ep['download'] = next((d for d in dls if d['season'] == se['season'] and d['episode'] == ep['episode']), None)
+                ep['download'] = next((d for d in dls if d['season'] == se['season'] and d['episode'] == ep['episode']), None) \
+                    or per_ep.get((se['season'], ep['episode']))
     c['downloading'] = any(d['state'] in ('downloading', 'queued') for d in dls)
     return jok(c)
 

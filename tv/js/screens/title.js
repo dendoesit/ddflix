@@ -356,17 +356,36 @@
       var sn = selS(), ok = canDl(sn), ci = chipIdx();
       dlc.textContent = ok ? BF.t(BF.actions.partial(t, sn) ? 'title.dlrest' : 'title.dlseason', { s: sn }) : ''; dlc.style.display = ok ? '' : 'none';
       seasons.forEach(function (s, i) { s.el.classList.toggle('foc', sub === 'chips' && ci === i); });
-      dlc.classList.toggle('foc', sub === 'chips' && ci === seasons.length);
+      dlc.classList.toggle('foc', sub === 'chips' && onDl);
+      // place it right after the selected season's chip: S1 [Descarcă sezonul 1] S2 ...
+      var si = seasonIdx(), after = seasons[si] && seasons[si].el;
+      if (after && after.nextSibling !== dlc) chips.insertBefore(dlc, after.nextSibling);
       if (c.setSeason) c.setSeason(sn);
     }
     var onDl = false;
-    function chipIdx() { if (onDl) return seasons.length; for (var i = 0; i < seasons.length; i++) if (seasons[i].n === selS()) return i; return 0; }
+    function seasonIdx() { for (var i = 0; i < seasons.length; i++) if (seasons[i].n === selS()) return i; return 0; }
+    function chipIdx() { return onDl ? -1 : seasonIdx(); }
     function goSeason(i) { var cur = selS(); if (cur != null) mem[cur] = idx; var s = seasons[i]; idx = mem[s.n] != null ? mem[s.n] : s.start; render(); }
     function dlSeason(sn) {
       var rs = BF.actions.pickRelease(t, sn); if (!rs) { BF.toast(BF.t('dl.e404')); return; }
       BF.dialog.open({ title: BF.t('title.dlseason', { s: sn }), body: BF.t('title.dlseasonq', { s: sn, r: rs.resolution || '' }), buttons: [{ label: BF.t('title.download'), primary: true, action: function () {
         BF.api.tvDownload(t.imdb, rs.id, sn).then(function () { BF.toast(BF.t('title.dlstarted')); c.reload(); }, function (e) { BF.toast(BF.dlError(e)); });
       } }, { label: BF.t('x.cancel') }] });
+    }
+    // download state of one episode: its own file's progress (file.dl) or the episode inside a downloading pack (e.download)
+    function dlOf(x) { return (x.file && x.file.dl) || (!x.file && x.e.download) || null; }
+    function dlText(d) {
+      var parts = [BF.t('title.downloading', { p: BF.actions.pct(d.progress) })];
+      if (d.speed > 0) parts.push(BF.fmt.speed(d.speed)); else if (BF.actions.pct(d.progress) < 100) parts.push(BF.t('title.dlslow'));
+      var e = BF.fmt.eta(d.eta); if (e) parts.push(BF.t('title.readyin', { t: e }));
+      return parts.join('  •  ');
+    }
+    function badge(x, d) {
+      var b = d.querySelector('.ep-dlb'), dl = dlOf(x);
+      if (!dl) { if (b) d.removeChild(b); return; }
+      if (!b) { b = u.el('div', 'ep-dlb'); d.appendChild(b); }
+      var pc = BF.actions.pct(dl.progress), eta = BF.fmt.eta(dl.eta);
+      b.innerHTML = '<span>⬇ ' + pc + ' %' + (eta ? ' · ' + eta : '') + '</span><i style="width:' + pc + '%"></i>';
     }
     var strip = u.el('div', 'ep-strip'); w.appendChild(strip);
     var info = u.el('div', 'ep-info'); info.appendChild(u.txt('div', 'ep-name', '')); info.appendChild(u.txt('div', 'ep-ov', '')); info.appendChild(u.txt('div', 'ep-st', '')); w.appendChild(info);
@@ -381,7 +400,8 @@
       if (x.file && x.file.pct > 0) { var pb = u.el('div', 'pbar'); var f = u.el('i'); f.style.width = Math.round((x.file.watched ? 1 : x.file.pct) * 100) + '%'; pb.appendChild(f); d.appendChild(pb); }
       if (x.file && x.file.watched) d.appendChild(u.el('div', 'ep-done', '<svg viewBox="0 0 24 24"><path d="M5 12l5 5 9-10"/></svg>'));
       if (x.e.rating) d.appendChild(u.txt('div', 'ep-imdb', 'IMDb ' + Number(x.e.rating).toFixed(1)));
-      if (!x.file) d.appendChild(u.txt('div', 'ep-glyph', x.e.download ? '⏳ ' + Math.round(x.e.download.progress || 0) + '%' : '–'));
+      if (!x.file && !x.e.download) d.appendChild(u.txt('div', 'ep-glyph', '–'));
+      badge(x, d);
       d.appendChild(u.el('div', 'ring'));
       nodes[i] = d; return d;
     }
@@ -401,18 +421,45 @@
       paintChips();
       info.children[0].textContent = cur.e.episode + '. ' + (cur.e.name || '');
       info.children[1].textContent = cur.e.overview || '';
-      info.children[2].textContent = cur.file ? (cur.file.timeLeft && cur.file.position > 0 ? BF.t('meta.left', { t: BF.fmt.left(cur.file.duration, cur.file.position) }) : cur.file.duration ? BF.fmt.mins(cur.file.duration / 60) : '') : (cur.e.download ? BF.t('title.downloading', { p: Math.round(cur.e.download.progress || 0) }) : BF.t('title.epnotonserver'));
+      var cdl = dlOf(cur);
+      info.children[2].textContent = cdl ? dlText(cdl) + (cur.file ? '  •  ' + BF.t('title.canplay') : '') :
+        cur.file ? (cur.file.timeLeft && cur.file.position > 0 ? BF.t('meta.left', { t: BF.fmt.left(cur.file.duration, cur.file.position) }) : cur.file.duration ? BF.fmt.mins(cur.file.duration / 60) : '') : BF.t('title.epnotonserver');
     }
     if (flat.length) render(); else info.children[0].textContent = BF.t('x.empty');
+    // while an episode of this title downloads: refresh progress / speed / time left every 5 s, in place
+    var liveT = null, gone = false;
+    function anyDl() { return flat.some(function (x) { return !!dlOf(x); }) || BF.actions.activeDownload(t) != null; }
+    function refresh() {
+      clearTimeout(liveT);
+      if (gone || !anyDl()) return;
+      liveT = setTimeout(function () {
+        Promise.all([BF.api.title(t.imdb), BF.api.playable(t.imdb).catch(function () { return {}; })]).then(function (r) {
+          if (gone) return;
+          var t2 = r[0], f2 = (r[1] && r[1].files) || [], bk = {}, eps = {};
+          f2.forEach(function (f) { bk[f.season + ':' + f.episode] = f; });
+          (t2.seasons || []).forEach(function (s) { (s.episodes || []).forEach(function (e) { eps[s.season + ':' + e.episode] = e; }); });
+          t.downloads = t2.downloads; t.seasons = t2.seasons; t.downloading = t2.downloading; t.progress = t2.progress;
+          flat.forEach(function (x, i) {
+            var k = x.s + ':' + x.e.episode, nf = bk[k], had = !!x.file;
+            x.file = nf; if (eps[k]) x.e.download = eps[k].download;
+            if (nodes[i]) { if (had !== !!nf) { BF.images.release(nodes[i]); if (nodes[i].parentNode) strip.removeChild(nodes[i]); delete nodes[i]; } else badge(x, nodes[i]); }
+          });
+          render(); refresh();
+        }, function () { refresh(); });
+      }, 5000);
+    }
+    refresh();
     return {
+      destroy: function () { gone = true; clearTimeout(liveT); },
       key: function (k) {
         if (!flat.length) return k === 'up' ? 'up' : k !== 'back';
         if (sub === 'chips') {
-          var ci = chipIdx();
+          var si = seasonIdx();
           if (k === 'up') return 'up';
           if (k === 'down') { sub = 'eps'; onDl = false; render(); return true; }
-          if (k === 'left' && ci > 0) { if (onDl) onDl = false; else goSeason(ci - 1); render(); return true; }
-          if (k === 'right') { if (ci < seasons.length - 1) goSeason(ci + 1); else if (!onDl && canDl(selS())) onDl = true; render(); return true; }
+          // order on screen: S1 [download S1] S2 [download S2] ... (the download chip follows the selected season)
+          if (k === 'left') { if (onDl) onDl = false; else if (si > 0) { goSeason(si - 1); onDl = canDl(selS()); } render(); return true; }
+          if (k === 'right') { if (!onDl && canDl(selS())) onDl = true; else if (si < seasons.length - 1) { onDl = false; goSeason(si + 1); } render(); return true; }
           if (k === 'enter') { if (onDl) dlSeason(selS()); else { sub = 'eps'; render(); } return true; }
           if (k === 'back') return false;
           return true;
@@ -426,7 +473,7 @@
           else {
             // episode not on the server: offer its season pack (same seeder rule)
             var rs = BF.actions.pickRelease(t, cur.s);
-            if (!rs || cur.e.download) BF.toast(BF.t(cur.e.download ? 'title.downloading' : 'title.epnotonserver', { p: Math.round((cur.e.download || {}).progress || 0) }));
+            if (!rs || cur.e.download) BF.toast(cur.e.download ? dlText(cur.e.download) : BF.t('title.epnotonserver'));
             else BF.dialog.open({ title: BF.t('title.dlseason', { s: cur.s }), body: BF.t('title.dlseasonq', { s: cur.s, r: rs.resolution || '' }), buttons: [{ label: BF.t('title.download'), primary: true, action: function () {
               BF.api.tvDownload(t.imdb, rs.id, cur.s).then(function () { BF.toast(BF.t('title.dlstarted')); c.reload(); }, function (e) { BF.toast(BF.dlError(e)); });
             } }, { label: BF.t('x.cancel') }] });

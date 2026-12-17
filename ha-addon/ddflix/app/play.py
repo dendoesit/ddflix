@@ -118,7 +118,26 @@ async def playable(request):
         return jerr(404, 'title not found')
     pid = request['profile']['id'] if request['profile'] else None
     fs = best_files(imdb, pid)
-    return jok({'files': [media_out(f, prog_of(pid, f['id'])) for f in fs], 'next': next_up(fs, pid)})
+    out = [media_out(f, prog_of(pid, f['id'])) for f in fs]
+    await add_dl(fs, out)
+    return jok({'files': out, 'next': next_up(fs, pid)})
+
+
+async def add_dl(fs, out):
+    """Still-downloading files: 'dl' = {progress 0-1, speed B/s, eta s} of that file (the TV / web show how long is left)."""
+    from . import live
+    cache = {}
+    for f, o in zip(fs, out):
+        if not f['live']:
+            continue
+        if f['live'] not in cache:
+            try:
+                cache[f['live']] = {x['path']: x for x in await live.files_progress(f['live'])}
+            except Exception:
+                cache[f['live']] = {}
+        x = cache[f['live']].get(os.path.normpath(f['path']))
+        if x:
+            o['dl'] = {'progress': x['progress'], 'speed': x['speed'], 'eta': x['eta']}
 
 
 def audio_list(f):

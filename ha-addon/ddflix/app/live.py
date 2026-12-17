@@ -69,6 +69,29 @@ async def info(h, fresh=1.0):
     return i
 
 
+async def files_progress(h):
+    """Per video file of a downloading torrent: progress 0-1, the torrent's speed and the time until THIS file is complete.
+    Downloads are sequential (tune()), so a file also waits for the files before it.
+    -> list of {'path', 'season', 'episode', 'progress', 'speed', 'eta', 'size'}"""
+    i = await info(h, 5)
+    if not i:
+        return []
+    t = i['t']
+    speed = t.get('dlspeed') or 0
+    sp = t.get('save_path') or ''
+    out, before = [], 0
+    for f in sorted(videos(i), key=lambda x: x.get('offset', 0)):
+        size = f.get('size') or 0
+        pr = min(1.0, max(0.0, f.get('progress') or 0))
+        before += size * (1 - pr)
+        base = f['name'].replace('\\', '/').rsplit('/', 1)[-1]
+        m = library.SE_RE.search('.' + base + '.') or library.X_RE.search('.' + base + '.')
+        out.append({'path': os.path.normpath(os.path.join(sp, f['name'])), 'season': int(m.group(1)) if m else None,
+                    'episode': int(m.group(2)) if m else None, 'progress': round(pr, 3), 'speed': speed, 'size': size,
+                    'eta': 0 if pr >= 1 else (int(before / speed) if speed > 0 else None)})
+    return out
+
+
 def have(i, f, a, b):
     """True when bytes [a, b) of file f are downloaded."""
     if not i or not i['piece'] or b <= a:
