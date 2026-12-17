@@ -136,7 +136,7 @@ async def add_dl(fs, out):
             except Exception:
                 cache[f['live']] = {}
         x = cache[f['live']].get(os.path.normpath(f['path']))
-        if x:
+        if x and x['progress'] < 1:
             o['dl'] = {'progress': x['progress'], 'speed': x['speed'], 'eta': x['eta']}
 
 

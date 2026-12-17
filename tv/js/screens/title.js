@@ -373,7 +373,10 @@
       } }, { label: BF.t('x.cancel') }] });
     }
     // download state of one episode: its own file's progress (file.dl) or the episode inside a downloading pack (e.download)
-    function dlOf(x) { return (x.file && x.file.dl) || (!x.file && x.e.download) || null; }
+    function dlOf(x) {
+      var d = (x.file && x.file.dl) || (!x.file && x.e.download) || null;
+      return d && !/done|complete/i.test(String(d.state || '')) && BF.actions.pct(d.progress) < 100 ? d : null;  // finished: nothing to show
+    }
     function dlText(d) {
       var parts = [BF.t('title.downloading', { p: BF.actions.pct(d.progress) })];
       if (d.speed > 0) parts.push(BF.fmt.speed(d.speed)); else if (BF.actions.pct(d.progress) < 100) parts.push(BF.t('title.dlslow'));
