@@ -140,6 +140,15 @@ async def downloads_for(imdb=None):
         if imdb and (not row or row['imdb'] != imdb):
             continue
         out.append(dl_out(t, row))
+    # season packs: each episode's own progress / time left (sequential download: later episodes wait for earlier ones)
+    from . import live
+    for d in out:
+        if d['state'] in ('downloading', 'queued', 'paused') and d['season'] is not None and d['episode'] is None:
+            try:
+                d['eps'] = {str(x['episode']): {'progress': x['progress'], 'eta': x['eta']}
+                            for x in await live.files_progress(d['id']) if x['episode'] is not None and x['season'] in (None, d['season'])}
+            except Exception:
+                pass
     return out
 
 

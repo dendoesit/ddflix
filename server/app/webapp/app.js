@@ -350,7 +350,10 @@
             d.innerHTML = (e.thumb ? '<img loading="lazy" alt="" src="' + img('episode', imdb, 320).replace('/img/episode/' + encodeURIComponent(imdb), '/img/episode/' + encodeURIComponent(imdb) + '/' + se.season + '/' + e.episode) + '">' : '<div class="ph"></div>') +
               '<div class="b"><h4>' + e.episode + '. ' + esc(e.name) + ' ' + score(e.rating) + '</h4><p>' + esc(e.overview) + '</p><div class="a"></div></div>';
             var a = d.querySelector('.a');
-            if (f) { var b = document.createElement('button'); b.className = 'btn sm'; b.textContent = '▶ ' + (f.position > 30 && !f.watched ? 'Reia' : 'Redă'); b.onclick = function () { play(f.id, t.name); }; a.appendChild(b); }
+            if (f) {
+              var b = document.createElement('button'); b.className = 'btn sm'; b.textContent = '▶ ' + (f.position > 30 && !f.watched ? 'Reia' : 'Redă'); b.onclick = function () { play(f.id, t.name); }; a.appendChild(b);
+              if (f.downloading) a.appendChild(dlEl(imdb + '|' + se.season + '|' + e.episode));  // can start already, still downloading
+            }
             else if (e.download || dlFor(imdb + '|' + se.season + '|' + e.episode)) a.appendChild(dlEl(imdb + '|' + se.season + '|' + e.episode));
             else if (e.versions && e.versions.length) a.appendChild(dlBtn('⬇ Descarcă', { imdb: imdb, release_id: e.versions[0] }, false, true, imdb + '|' + se.season + '|' + e.episode));
             else if (se.packs && se.packs.length) a.appendChild(dlBtn('⬇ Descarcă', { imdb: imdb, season: se.season, episode: e.episode }, false, true, imdb + '|' + se.season + '|' + e.episode));
@@ -396,7 +399,9 @@
   }
   function dlEl(k) { var e = document.createElement('div'); e.className = 'dlp'; e.setAttribute('data-dlk', k); e.hidden = true; paintOne(e); return e; }
   function paintOne(el) {
-    var x = dlFor(el.getAttribute('data-dlk'));
+    var k = el.getAttribute('data-dlk'), ep = k.split('|')[2], x = dlFor(k);
+    // one episode of a season pack: that episode's own progress / time left, not the whole pack's
+    if (x && ep && x.eps && x.eps[ep]) { var e = x.eps[ep]; x = Object.assign({}, x, { progress: e.progress, eta: e.eta, state: e.progress >= 1 ? 'done' : x.state }); }
     if (!x) { if (!el.getAttribute('data-started')) el.hidden = true; return; }
     el.hidden = false; el.className = 'dlp' + (x.state === 'done' ? ' done' : '');
     el.innerHTML = '<span>' + esc(dlInfo(x)) + '</span>' + (x.state === 'done' ? '' : '<i><b style="width:' + Math.max(2, Math.round(x.progress * 100)) + '%"></b></i>');
