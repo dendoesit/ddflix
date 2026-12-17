@@ -135,7 +135,27 @@ async def extract_embedded(f):
     todo = [k for k in keys if not _fresh(cache_path(f, k), f) and cache_path(f, k) not in play.SUB_PENDING]
     if not todo:
         return
-    args = ['nice', '-n', '10', 'ffmpeg', '-nostdin', '-loglevel', 'error', '-y', '-i', f['path']]
+    # one whole-file read at a time; while a title plays, read at 2x real time so the NAS keeps up with the stream
+    # (four 4K extractions at once plus a download starved a 4K episode until the TV gave up)
+    async with _ex_lock():
+        await _extract(f, todo, play)
+
+
+_EX = {}
+
+
+def _ex_lock():
+    if 'l' not in _EX:
+        _EX['l'] = asyncio.Lock()
+    return _EX['l']
+
+
+async def _extract(f, todo, play):
+    todo = [k for k in todo if not _fresh(cache_path(f, k), f)]
+    if not todo:
+        return
+    slow = ['-readrate', '2'] if play.busy() else []
+    args = ['nice', '-n', '10', 'ffmpeg', '-nostdin', '-loglevel', 'error', '-y'] + slow + ['-i', f['path']]
     outs = []
     for k in todo:
         out = cache_path(f, k)
@@ -144,7 +164,7 @@ async def extract_embedded(f):
         args += ['-map', '0:%s' % k[1:], '-f', 'webvtt', out + '.tmp']
     t0 = time.time()
     try:
-        rc, _, err = await library.run(args, timeout=1800)
+        rc, _, err = await library.run(args, timeout=5400 if slow else 1800)
         for o in outs:
             if rc == 0 and os.path.exists(o + '.tmp'):
                 os.replace(o + '.tmp', o)
@@ -296,7 +316,10 @@ async def process(f, front=False):
     from . import live
     if not f['imdb'] or not os.path.exists(live.disk_path(f['path'])):
         return True
-    if not f['live']:
+    from . import play
+    # someone is watching another file: leave its whole-file read for later (the job retries when nobody watches)
+    later = bool(play.busy() and play.ACTIVE.get('mid') != f['id'])
+    if not f['live'] and not later:
         await extract_embedded(f)
     missing = [l for l in WANT if l not in have_langs(f)]
     info = {}
@@ -330,7 +353,8 @@ async def process(f, front=False):
     tries = (row['tries'] if row else 0) + (1 if left else 0)
     db.x('INSERT INTO sub_state(media_id, mtime, done_at, next_at, tries, info) VALUES(?,?,?,?,?,?) ON CONFLICT(media_id) DO UPDATE SET '
          'mtime=excluded.mtime, done_at=excluded.done_at, next_at=excluded.next_at, tries=excluded.tries, info=excluded.info',
-         (f['id'], f['mtime'], db.now(), (db.now() + RETRY) if left and tries < MAX_TRIES else None, tries, json.dumps(info)))
+         (f['id'], f['mtime'], db.now(), (db.now() + RETRY) if left and tries < MAX_TRIES else (db.now() + 300) if later else None,
+          tries, json.dumps(info)))
     return not left
 
 

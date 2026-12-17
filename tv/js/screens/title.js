@@ -474,11 +474,11 @@
           var cur = flat[idx];
           if (cur.file) BF.player.open(cur.file.id, { imdb: t.imdb, title: BF.nameOf(t), start: cur.file.watched ? 0 : null, onClose: c.reload });
           else {
-            // episode not on the server: offer its season pack (same seeder rule)
-            var rs = BF.actions.pickRelease(t, cur.s);
+            // episode not on the server: download just this episode (its own release, or only its file from the season pack)
+            var rs = BF.actions.pickRelease(t, cur.s), en = cur.e.episode;
             if (!rs || cur.e.download) BF.toast(cur.e.download ? dlText(cur.e.download) : BF.t('title.epnotonserver'));
-            else BF.dialog.open({ title: BF.t('title.dlseason', { s: cur.s }), body: BF.t('title.dlseasonq', { s: cur.s, r: rs.resolution || '' }), buttons: [{ label: BF.t('title.download'), primary: true, action: function () {
-              BF.api.tvDownload(t.imdb, rs.id, cur.s).then(function () { BF.toast(BF.t('title.dlstarted')); c.reload(); }, function (e) { BF.toast(BF.dlError(e)); });
+            else BF.dialog.open({ title: BF.t('title.dlep', { s: cur.s, e: en }), body: BF.t('title.dlepq', { s: cur.s, e: en }), buttons: [{ label: BF.t('title.download'), primary: true, action: function () {
+              BF.api.tvDownload(t.imdb, null, cur.s, en).then(function () { BF.toast(BF.t('title.dlstarted')); c.reload(); }, function (e) { BF.toast(BF.dlError(e)); });
             } }, { label: BF.t('x.cancel') }] });
           }
         } else if (k === 'back') return false;

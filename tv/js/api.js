@@ -109,7 +109,7 @@
     mylistAdd: function (imdb) { return this.post('/api/mylist/' + imdb, {}); },
     mylistDel: function (imdb) { return this.del('/api/mylist/' + imdb); },
     title: function (imdb) { return this.get('/api/title/' + imdb + '?norefresh=1'); },
-    tvDownload: function (imdb, rid, season) { var b = { imdb: imdb, release_id: rid }; if (season != null) b.season = season; return this.post('/api/tv/download', b); },
+    tvDownload: function (imdb, rid, season, episode) { var b = { imdb: imdb }; if (rid != null) b.release_id = rid; if (season != null) b.season = season; if (episode != null) b.episode = episode; return this.post('/api/tv/download', b); },
     playable: function (imdb) { return this.get('/api/playable/' + imdb); },
     search: function (q) { return this.get('/api/search?q=' + enc(q), { retries: 0 }); },
     searchLive: function (q) { return this.get('/api/search/live?q=' + enc(q), { retries: 0, timeout: 20000 }); },

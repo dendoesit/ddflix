@@ -130,7 +130,7 @@ async def episode_markers(f):
     intro, credits = await chapters(f['path'])
     if f['season'] is None or (intro and credits):
         return intro, credits
-    sib = db.q('SELECT id, path, duration, season, episode FROM media_file WHERE imdb=? AND season=? AND missing=0 AND id<>? '
+    sib = db.q('SELECT id, path, duration, season, episode FROM media_file WHERE imdb=? AND season=? AND missing=0 AND live IS NULL AND id<>? '
                'ORDER BY ABS(COALESCE(episode,0)-?) LIMIT 2', (f['imdb'], f['season'], f['id'], f['episode'] or 0))
     if not sib:
         return intro, credits
