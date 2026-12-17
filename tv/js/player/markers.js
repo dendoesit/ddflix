@@ -2,7 +2,9 @@
 (function (root) {
   'use strict';
   function sane(mk, dur) {
-    mk = mk || {}; var o = { intro: null, credits: null };
+    mk = mk || {}; var o = { intro: null, credits: null, recap: null };
+    var r = mk.recap;   // "previously on": from subtitle text, always at the very start
+    if (r && r.end != null && r.end - r.start >= 15 && r.end - r.start <= 300 && r.start < 120) o.recap = r;
     var i = mk.intro;
     if (i && i.end != null && i.end - i.start >= 10 && i.end - i.start <= 300 && i.start < 900 && (i.conf == null || i.conf >= 0.5)) o.intro = i;
     var c = mk.credits;
@@ -17,6 +19,7 @@
     flags = flags || {};
     var m = sane(mk, dur);
     if (dur && dur - t <= 1) return { kind: 'none' };
+    if (m.recap && t >= m.recap.start && t < m.recap.end - 2) return { kind: 'recap', to: m.recap.end };
     if (m.intro && t >= m.intro.start && t < m.intro.end - 2) return { kind: 'intro', to: m.intro.end };
     var inCredits = m.credits && t >= m.credits.start && (m.credits.end == null || t < m.credits.end);
     if (hasNext) {

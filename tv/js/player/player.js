@@ -292,10 +292,10 @@
     // seeking back well before the credits zone re-arms the card
     var zoneStart = mk.credits ? mk.credits.start : (dur ? dur - M.PILL : 1e9);
     if (C.upnextDismissed && t < zoneStart - 5) C.upnextDismissed = false;
-    var pill = s.kind === 'intro' || s.kind === 'credits' ? s.kind : s.kind === 'nextpill' ? 'next' : null, sk = q('.p-skip');
+    var pill = s.kind === 'intro' || s.kind === 'recap' || s.kind === 'credits' ? s.kind : s.kind === 'nextpill' ? 'next' : null, sk = q('.p-skip');
     if (pill !== C.skipShown) {
       C.skipShown = pill; C.skipTo = s.to; C.skipArm = pill && pill !== 'next' ? Date.now() + 8000 : 0; // next pill: no focus steal, Up only
-      if (pill) sk.textContent = BF.t(pill === 'intro' ? 'p.skipintro' : pill === 'next' ? 'p.nextpill' : 'p.skipcredits');
+      if (pill) sk.textContent = BF.t(pill === 'intro' ? 'p.skipintro' : pill === 'recap' ? 'p.skiprecap' : pill === 'next' ? 'p.nextpill' : 'p.skipcredits');
       sk.classList.toggle('on', !!pill);
       if (!pill && C.zone === 'skip') C.zone = 'timeline';
     }
@@ -311,7 +311,7 @@
     var st = P.st, kind = C.skipShown; if (!kind) return;
     C.skipShown = null; q('.p-skip').classList.remove('on'); if (C.zone === 'skip') C.zone = 'timeline';
     if (kind === 'next') { playNext(false); return; }
-    if (kind === 'intro' || C.skipTo != null) seekTo(C.skipTo);
+    if (kind === 'intro' || kind === 'recap' || C.skipTo != null) seekTo(C.skipTo);
     else saveProgress(true).then(function () { P.close(); });
   }
   function upnext(auto) {

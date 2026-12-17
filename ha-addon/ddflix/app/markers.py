@@ -27,6 +27,7 @@ V = 2
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS marker(media_id INTEGER PRIMARY KEY, intro_start REAL, intro_end REAL, intro_src TEXT, intro_conf REAL,
   credits_start REAL, credits_end REAL, credits_src TEXT, credits_conf REAL, v INTEGER, done_at INTEGER);
+CREATE TABLE IF NOT EXISTS recap(media_id INTEGER PRIMARY KEY, start REAL, end_ REAL, done_at INTEGER, mtime INTEGER);
 CREATE TABLE IF NOT EXISTS fp(media_id INTEGER, part TEXT, data BLOB, PRIMARY KEY(media_id, part));
 CREATE TABLE IF NOT EXISTS trick(media_id INTEGER PRIMARY KEY, interval INTEGER, cols INTEGER, rows INTEGER, w INTEGER, h INTEGER,
   sheets INTEGER, done_at INTEGER, failed INTEGER DEFAULT 0);
@@ -130,7 +131,7 @@ async def episode_markers(f):
     intro, credits = await chapters(f['path'])
     if f['season'] is None or (intro and credits):
         return intro, credits
-    sib = db.q('SELECT id, path, duration, season, episode FROM media_file WHERE imdb=? AND season=? AND missing=0 AND id<>? '
+    sib = db.q('SELECT id, path, duration, season, episode FROM media_file WHERE imdb=? AND season=? AND missing=0 AND live IS NULL AND id<>? '
                'ORDER BY ABS(COALESCE(episode,0)-?) LIMIT 2', (f['imdb'], f['season'], f['id'], f['episode'] or 0))
     if not sib:
         return intro, credits
@@ -162,15 +163,93 @@ def save_markers(mid, intro, credits):
          (mid, i.get('start'), i.get('end'), i.get('src'), i.get('conf'), c.get('start'), c.get('end'), c.get('src'), c.get('conf'), V, db.now()))
 
 
+# ---------------- recap ("previously on"): the first minutes repeat lines of earlier episodes. Found from subtitle text only
+# (no video read): a run of cues near the start whose text appears in the subtitles of the earlier episodes of the show.
+_TAGS, _NORM = re.compile(r'<[^>]+>|\{[^}]*\}'), re.compile(r'[^a-z0-9 ]+')
+
+
+def _norm(t):
+    return ' '.join(_NORM.sub(' ', _TAGS.sub(' ', t).lower().replace('\n', ' ')).split())
+
+
+def grams(cues, n=3):
+    """Word n-grams of a whole subtitle (across cue and line breaks: different releases split lines differently)."""
+    w = _norm(' '.join(c[2] for c in cues)).split()
+    return {' '.join(w[i:i + n]) for i in range(len(w) - n + 1)}
+
+
+def find_recap(cues, earlier):
+    """cues: [[start, end, text]] of this episode; earlier: grams() of earlier episodes -> (start, end) or None.
+    A cue is repeated when most of its word triples were said before; a recap is a run of those near the start."""
+    run_s = run_e = lone = None
+    hits = miss = 0
+    for st, en, txt in cues:
+        if st > 420:
+            break
+        if run_e is not None and st - run_e > 20:
+            break                 # 20 s without a repeated line: the episode has started
+        w = _norm(txt).split()
+        if len(w) < 4:            # music notes, "fucking hell", names: neutral
+            continue
+        g = [' '.join(w[i:i + 3]) for i in range(len(w) - 2)]
+        if sum(x in earlier for x in g) >= (len(g) if len(w) < 6 else 0.6 * len(g)):   # short lines: every triple
+            if run_s is None:
+                run_s = st
+            elif miss >= 2 and not lone:
+                lone = en                 # one hit after a gap: only counts if the next spoken line is repeated too
+                miss = 0
+                continue
+            run_e, hits, miss, lone = en, hits + 1, 0, None
+        elif run_s is not None:
+            miss += 1
+            if lone or miss >= 4:
+                break
+        elif st > 120:            # nothing repeated in the first 2 minutes: no recap
+            break
+    if run_s is None or hits < 5 or run_e - run_s < 15:
+        return None
+    return (0.0 if run_s < 20 else max(0.0, run_s - 1.0)), round(run_e + 1.0, 2)
+
+
+def recap_of(f):
+    """Cached; recomputed when the file changes or (not found yet) every 6 h, since earlier episodes' subtitles may arrive later."""
+    if f['season'] is None or not f['episode'] or (f['season'] == 1 and f['episode'] == 1):
+        return None
+    r = db.q1('SELECT * FROM recap WHERE media_id=?', (f['id'],))
+    if r and r['mtime'] == f['mtime'] and (r['end_'] is not None or db.now() - r['done_at'] < 6 * 3600):
+        return {'start': r['start'], 'end': r['end_'], 'src': 'subs', 'conf': 0.8} if r['end_'] is not None else None
+    from . import subs
+    found = None
+    try:
+        cues = subs.reference(f)
+        prev = db.q('SELECT * FROM media_file WHERE imdb=? AND missing=0 AND live IS NULL AND season IS NOT NULL AND '
+                    '(season < ? OR (season = ? AND episode < ?)) ORDER BY season DESC, episode DESC LIMIT 6',
+                    (f['imdb'], f['season'], f['season'], f['episode']))
+        earlier = set()
+        for p in prev:
+            earlier |= grams(subs.reference(p) or [])
+        if cues and earlier:
+            found = find_recap(cues, earlier)
+    except Exception as e:
+        log.info('recap %s: %s', f['id'], str(e)[:150])
+    db.x('INSERT OR REPLACE INTO recap(media_id, start, end_, done_at, mtime) VALUES(?,?,?,?,?)',
+         (f['id'], found and found[0], found and found[1], db.now(), f['mtime']))
+    return {'start': found[0], 'end': found[1], 'src': 'subs', 'conf': 0.8} if found else None
+
+
 def markers_out(mid):
     schema()
     r = db.q1('SELECT * FROM marker WHERE media_id=?', (mid,))
+    f = db.q1('SELECT * FROM media_file WHERE id=?', (mid,))
+    rc = recap_of(f) if f else None
     if not r:
-        return None
+        return {'intro': None, 'credits': None, 'recap': rc, 'v': V} if rc else None
     intro = {'start': r['intro_start'], 'end': r['intro_end'], 'src': r['intro_src'], 'conf': r['intro_conf']} if r['intro_end'] else None
     credits = {'start': r['credits_start'], 'end': r['credits_end'], 'src': r['credits_src'], 'conf': r['credits_conf']} \
         if r['credits_start'] is not None else None
-    return {'intro': intro, 'credits': credits, 'v': V}
+    if rc and intro and rc['end'] > intro['start']:
+        rc = None if rc['start'] >= intro['start'] - 10 else dict(rc, end=intro['start'])
+    return {'intro': intro, 'credits': credits, 'recap': rc, 'v': V}
 
 
 # ---------------- trickplay

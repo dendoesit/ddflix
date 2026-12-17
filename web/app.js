@@ -864,7 +864,9 @@
     var inIntro = mk.intro && t >= mk.intro.start && t < mk.intro.end - 2;
     var inCred = mk.credits && t >= mk.credits.start && (mk.credits.end == null || t < mk.credits.end);
     var left = dur - t;
-    if (inIntro) { skipB.hidden = false; skipB.textContent = 'Sari peste intro'; skipB.onclick = function () { seekTo(mk.intro.end); skipB.hidden = true; }; }
+    var rc = st.m.markers && st.m.markers.recap, inRecap = rc && rc.end - rc.start >= 15 && rc.start < 120 && t >= rc.start && t < rc.end - 2;
+    if (inRecap) { skipB.hidden = false; skipB.textContent = 'Sari peste rezumat'; skipB.onclick = function () { seekTo(rc.end); skipB.hidden = true; }; }
+    else if (inIntro) { skipB.hidden = false; skipB.textContent = 'Sari peste intro'; skipB.onclick = function () { seekTo(mk.intro.end); skipB.hidden = true; }; }
     else if (inCred && !next && mk.credits.end != null && dur - mk.credits.end > 20) { skipB.hidden = false; skipB.textContent = 'Sari peste generic'; skipB.onclick = function () { seekTo(mk.credits.end); }; }
     else skipB.hidden = true;
     var showNext = next && !st.nextDismissed && (inCred || left <= 20 || (!mk.credits && left <= 120 && left > 20 && 'pill'));

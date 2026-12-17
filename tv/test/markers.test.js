@@ -29,6 +29,12 @@ a.strictEqual(M.sane({ intro: { start: 0, end: 5 } }, 100).intro, null, 'too sho
 a.strictEqual(M.sane({ intro: { start: 1000, end: 1060 } }, 3000).intro, null, 'too late');
 a.strictEqual(M.sane({ credits: { start: 100 } }, 3000).credits, null, 'credits too early');
 a.strictEqual(M.sane({ intro: { start: 10, end: 70, conf: 0.3 } }, 3000).intro, null, 'low conf');
+// recap ("previously on") at the start, then the intro
+var rk = { recap: { start: 0, end: 61, src: 'subs', conf: 0.8 }, intro: { start: 300, end: 360 } };
+a.deepStrictEqual(M.state(rk, 5, 2700, true), { kind: 'recap', to: 61 }, 'recap pill at the start');
+a.strictEqual(M.state(rk, 60, 2700, true).kind, 'none', 'no recap pill in its last 2 s');
+a.strictEqual(M.state(rk, 310, 2700, true).kind, 'intro', 'intro after the recap');
+a.strictEqual(M.state({ recap: { start: 0, end: 8 } }, 3, 2700, true).kind, 'none', 'too short to be a recap');
 console.log('markers ok');
 // no credits marker (Sneaky Pete): 45-min episode -> card in the last 60 s; HLS/transcode positions are on the file timeline
 a.strictEqual(M.state({ intro: { start: 565, end: 597 } }, 2650, 2697.6, true).kind, 'nextpill', 'last 60 s: pill only');

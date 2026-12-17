@@ -215,11 +215,20 @@ async def job():
         if not row or not row['imdb'] or (t.get('progress') or 0) >= 1 or t.get('state') in ('error', 'missingFiles'):
             continue
         active[h] = (t, row)
-    for r in db.q('SELECT id, live, path FROM media_file WHERE live IS NOT NULL'):
-        if r['live'] in active:
+    for r in db.q('SELECT id, live, path, imdb, season FROM media_file WHERE live IS NOT NULL'):
+        # an episode of a season pack is finished as soon as qBittorrent renames it (drops '.!qB'), even while the rest
+        # of the pack still downloads: normal file from then on (seekable, skip-intro markers, light copy)
+        if r['live'] in active and not (os.path.exists(r['path']) and not os.path.exists(r['path'] + '.!qB')):
             continue
         if os.path.exists(r['path']):
             db.x('UPDATE media_file SET live=NULL, mtime=0 WHERE id=?', (r['id'],))  # finished: the next scan re-probes it
+            if r['season'] is not None:
+                # episodes of this season that found no intro (no sibling to compare with yet): look again
+                try:
+                    db.x('DELETE FROM marker WHERE intro_end IS NULL AND media_id IN (SELECT id FROM media_file WHERE imdb=? AND season=?)',
+                         (r['imdb'], r['season']))
+                except Exception:
+                    pass  # no marker table yet
             asyncio.ensure_future(library.scan())
         elif not os.path.exists(r['path'] + '.!qB'):
             db.x('UPDATE media_file SET live=NULL, missing=1 WHERE id=?', (r['id'],))  # cancelled
