@@ -135,7 +135,11 @@ def dl_out(t, row):
 async def downloads_for(imdb=None):
     rows = {r['hash']: r for r in db.q('SELECT * FROM download')}
     out = []
-    for t in await torrents():
+    # still downloading first (newest first), then the finished ones in the order they finished, latest on top
+    # (qBittorrent's order is when "Download" was pressed: a season pack that finished last night sat below last week's films)
+    ts = sorted(await torrents(), key=lambda t: (t.get('progress', 0) >= 1,
+                                                 -((t.get('completion_on') or 0) if t.get('progress', 0) >= 1 else (t.get('added_on') or 0))))
+    for t in ts:
         row = rows.get(t.get('hash'))
         if imdb and (not row or row['imdb'] != imdb):
             continue
