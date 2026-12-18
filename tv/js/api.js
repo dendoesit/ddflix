@@ -105,6 +105,7 @@
     },
     cont: function () { return this.get('/api/continue'); },
     recent: function () { return this.get('/api/library/recent'); },
+    foryou: function () { return this.get('/api/foryou'); },
     mylist: function () { return this.get('/api/mylist'); },
     mylistAdd: function (imdb) { return this.post('/api/mylist/' + imdb, {}); },
     mylistDel: function (imdb) { return this.del('/api/mylist/' + imdb); },

@@ -10,6 +10,7 @@
     if (dest === 'search') BF.router.go('search', null, { reset: true });
     else if (dest === 'library') BF.router.go('home', { browse: '?inplex=1&sort=added', library: true, title: BF.t('nav.library') }, { reset: true });
     else if (dest === 'mylist') BF.router.go('home', { mode: 'mylist' }, { reset: true });
+    else if (dest === 'foryou') BF.router.go('home', { mode: 'foryou', title: BF.t('fy.title') }, { reset: true });
     else if (dest === 'series') BF.router.go('home', { type: 'series' }, { reset: true });
     else if (dest === 'movies') BF.router.go('home', { type: 'movie' }, { reset: true });
     else BF.router.go('home', null, { reset: true });

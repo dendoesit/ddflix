@@ -9,12 +9,14 @@
     movies: '<svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 4v16M17 4v16M3 9h4M3 15h4M17 9h4M17 15h4"/></svg>',
     library: '<svg viewBox="0 0 24 24"><rect x="3" y="4" width="5" height="16" rx="1"/><rect x="10" y="4" width="5" height="16" rx="1"/><path d="M17.5 5.2l3.6 14.3"/></svg>',
     mylist: '<svg viewBox="0 0 24 24"><path d="M6 3h12v18l-6-4-6 4z"/></svg>',
+    foryou: '<svg viewBox="0 0 24 24"><path d="M12 3l2.6 5.6 6.1.7-4.5 4.2 1.2 6L12 16.6 6.6 19.5l1.2-6L3.3 9.3l6.1-.7z"/></svg>',
     chev: '<svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg>'
   };
   BF.icons = IC;
-  var ROWS = ['search', 'home', 'series', 'movies', 'library', 'mylist'];
+  var ALL = ['search', 'home', 'series', 'movies', 'foryou', 'library', 'mylist'];
   function Rail(sec, current, profile) {
     var U = BF.util;
+    var ROWS = this.rows = ALL.filter(function (k) { return k !== 'foryou' || !(profile && profile.kind === 'kids'); });  // taste: adults only
     this.current = current; this.open = false; this.sub = false; this.idx = ROWS.indexOf(current) + 1; this.subIdx = 0; this.profile = profile || {};
     var r = this.el = U.el('div', 'rail');
     var av = U.el('img', 'rail-av'); r.appendChild(av);
@@ -58,7 +60,7 @@
     for (i = 0; i < this.subItems.length; i++) this.subItems[i].classList.toggle('foc', this.sub && i === this.subIdx);
     this.prow.classList.toggle('subon', this.sub);
   };
-  Rail.prototype.show = function (onClose) { this.open = true; this.sub = false; this.idx = ROWS.indexOf(this.current) + 1; if (this.idx < 1) this.idx = 2; this.onClose = onClose; this.paint(); };
+  Rail.prototype.show = function (onClose) { this.open = true; this.sub = false; this.idx = this.rows.indexOf(this.current) + 1; if (this.idx < 1) this.idx = 2; this.onClose = onClose; this.paint(); };
   Rail.prototype.hide = function () { this.open = false; this.sub = false; this.paint(); if (this.onClose) this.onClose(); };
   Rail.prototype.key = function (k) {
     if (!this.open) return false;
@@ -75,7 +77,7 @@
     else if (k === 'right' || k === 'back') { this.hide(); return true; }
     else if (k === 'enter') {
       if (this.idx === 0) { this.sub = true; this.subIdx = 0; }
-      else { var dest = ROWS[this.idx - 1]; this.hide(); BF.go(dest); return true; }
+      else { var dest = this.rows[this.idx - 1]; this.hide(); BF.go(dest); return true; }
     }
     this.paint(); return true;
   };

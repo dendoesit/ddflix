@@ -34,6 +34,9 @@
       if (p.mode === 'mylist') {
         return BF.loadMylist().then(function (d) { chunk('mylist', BF.t('row.mylist'), d.items || []); });
       }
+      if (p.mode === 'foryou') {  // "Cred că ți-ar plăcea": coming up, new episodes, recommendations (server titles, Romanian)
+        return A.foryou().then(function (d) { (d.rows || []).forEach(function (r) { if (rows.length < 45) addRow(r.key, r.title, r.items); }); });
+      }
       if (p.browse && p.library) { // whole on-server library, newest first, paged (48 per page, up to 5 pages)
         var all = [];
         var page = function (n) { return A.browse(p.browse + '&page=' + n).then(function (d) { all = all.concat(d.items || []); return d.more && n < 5 ? page(n + 1) : null; }); };
@@ -190,6 +193,7 @@
         return;
       }
       l2.className = 'meta-l2';
+      if (it.note) { l2.textContent = it.note; l2.className = 'meta-l2 strong is-in'; }  // a release date / why it is recommended
       l1.textContent = it.name + '   ·   ' + BF.card.metaLine(it);
       BF.card.infoChips(it).forEach(function (c) { ch.appendChild(U.txt('span', 'ichip', c)); });
       if (it.downloading) ch.appendChild(U.txt('span', 'ichip', BF.t('meta.dl', { p: Math.round(it.progress || 0) })));
@@ -304,7 +308,7 @@
     return {
       mount: function (s, p, saved) {
         sec = s; params = p || {}; s.className += ' home';
-        var current = params.library ? 'library' : params.mode === 'mylist' ? 'mylist' : params.type === 'series' ? 'series' : params.type === 'movie' ? 'movies' : 'home';
+        var current = params.library ? 'library' : params.mode === 'mylist' ? 'mylist' : params.mode === 'foryou' ? 'foryou' : params.type === 'series' ? 'series' : params.type === 'movie' ? 'movies' : 'home';
         scroll = U.el('div', 'home-scroll'); s.appendChild(scroll);
         var sk = skeleton(); s.appendChild(sk);
         rail = new BF.Rail(s, current, BF.state.profile);

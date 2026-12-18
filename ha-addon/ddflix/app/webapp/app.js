@@ -123,7 +123,7 @@
       (c.backdrop && !c.rank ? '<img class="bd" alt="" data-src="' + img('backdrop', c.imdb, 780) + '"><div class="bdn">' + esc(c.name) + '</div>' : '') +
       (c.inLibrary ? '<span class="nas">NAS</span>' : '') + score(c.rating) +
       (pct ? '<div class="bar"><i style="width:' + Math.round(pct * 100) + '%"></i></div>' : '') + '</div>' +
-      '<div class="t">' + esc(c.name) + (c.year ? ' · ' + c.year : '') + '</div>' + (c.rank ? '</div>' : '');
+      '<div class="t">' + esc(c.name) + (c.year ? ' · ' + c.year : '') + '</div>' + (c.note ? '<div class="nt" title="' + esc(c.note) + '">' + esc(c.note) + '</div>' : '') + (c.rank ? '</div>' : '');
     if (c.rank) a.className += ' rkc';
     var bd = a.querySelector('.bd');
     if (bd) a.addEventListener('mouseenter', function () { if (!bd.src) { bd.onload = function () { bd.className += ' ok'; }; bd.src = bd.getAttribute('data-src'); } });
@@ -257,6 +257,14 @@
     app.innerHTML = '<div class="ghead"><h1>Noi și esențiale</h1></div><p class="pad mut" style="padding-top:4px">Tot ce e pe NAS, cele mai noi primele.</p><div class="grid"></div>';
     var grid = app.querySelector('.grid');
     q('/api/browse?sort=added' + (type ? '&type=' + type : '')).then(function (d) { (d.items || []).forEach(function (c) { grid.appendChild(card(c)); }); }, fail);
+  }
+  // "Cred că ți-ar plăcea": what is coming for followed series, new episodes, recommendations from the watch history (Bingers)
+  function foryou() {
+    app.innerHTML = '<div class="ghead"><h1>Cred că ți-ar plăcea</h1></div><p class="pad mut" style="padding-top:4px">Din ce ai văzut (Bingers + DDflix): ce urmează la serialele tale, episoade noi și recomandări.</p>';
+    q('/api/foryou').then(function (d) {
+      (d.rows || []).forEach(function (x) { var s = row(x.title, x.items); if (s) app.appendChild(s); });
+      if (!(d.rows || []).length) app.insertAdjacentHTML('beforeend', '<p class="pad mut">' + (d.export || d.bingers ? 'Se pregătesc recomandările, revino în câteva minute.' : 'Nu am încă istoricul tău de vizionare.') + '</p>');
+    }, fail);
   }
   function mylist() {
     app.innerHTML = '<div class="ghead"><h1>Lista mea</h1></div><div class="grid"></div>';
@@ -922,6 +930,7 @@
     if (LS.get('dd_paircode') && parts[0].split('?')[0] !== 'settings') { var c0 = LS.get('dd_paircode'); location.hash = '#/settings?code=' + c0; return; }
     var me = document.getElementById('me'); me.innerHTML = avatar(PROF); me.title = PROF.name + ' · schimbă profilul';
     document.getElementById('set-tab').hidden = PROF.kind === 'kids';
+    document.getElementById('fy-tab').hidden = PROF.kind === 'kids';
     document.body.classList.toggle('kids', PROF.kind === 'kids');
     if (!DL.t) dlPoll();
     window.scrollTo(0, 0);
@@ -929,6 +938,7 @@
     if (parts[0] === 't') return title(decodeURIComponent(parts[1]));
     if (parts[0] === 'downloads') return downloads();
     if (parts[0] === 'mylist') return mylist();
+    if (parts[0] === 'foryou') return foryou();
     if (parts[0].split('?')[0] === 'library') return library((/type=(series|movie)/.exec(h) || [])[1] || '');
     if (parts[0] === 'diag') return diagView();
     if (parts[0].split('?')[0] === 'settings' || parts[0].split('?')[0] === 'pair') return settingsView((/[?&]code=([A-Za-z0-9-]+)/.exec(h) || [])[1] || '');
