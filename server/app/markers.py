@@ -146,6 +146,8 @@ async def episode_markers(f):
             m = common(await fingerprint(f, 'tail'), await fingerprint(s, 'tail'), 15, TAIL_S)
             if m and (best_c is None or m[1] - m[0] > best_c[1] - best_c[0]):
                 best_c = m
+    if not intro and not best_i:
+        intro = {'start': None, 'end': None, 'src': 'none', 'conf': None}   # compared with a sibling: really no intro
     if best_i:
         st, en = best_i[0] * FP_ITEM, best_i[1] * FP_ITEM
         intro = {'start': round(0 if st < 3 else st, 2), 'end': round(en, 2), 'src': 'chromaprint', 'conf': 0.75}
@@ -332,17 +334,20 @@ async def job():
                     log.info('trickplay %s failed: %s', f['id'], str(e)[:200])
                     db.x('INSERT OR REPLACE INTO trick(media_id, failed, done_at) VALUES(?,1,?)', (f['id'], db.now()))
                 continue
-            f = db.q1('SELECT * FROM media_file m WHERE missing=0 AND live IS NULL AND season IS NOT NULL AND duration > 300 AND NOT EXISTS '
-                      '(SELECT 1 FROM marker k WHERE k.media_id=m.id AND k.v=?) ORDER BY added_at DESC LIMIT 1', (V,))
+            # no marker yet, or no intro found while no finished sibling existed to compare with (looked at again once one does)
+            f = db.q1('SELECT * FROM media_file m WHERE missing=0 AND live IS NULL AND season IS NOT NULL AND duration > 300 AND (NOT EXISTS '
+                      '(SELECT 1 FROM marker k WHERE k.media_id=m.id AND k.v=?) OR (EXISTS (SELECT 1 FROM marker k WHERE k.media_id=m.id '
+                      'AND k.intro_end IS NULL AND k.intro_src IS NULL) AND EXISTS (SELECT 1 FROM media_file s WHERE s.imdb=m.imdb AND '
+                      's.season=m.season AND s.id<>m.id AND s.missing=0 AND s.live IS NULL))) ORDER BY added_at DESC LIMIT 1', (V,))
             if f:
                 try:
                     intro, credits = await episode_markers(f)
                 except Exception as e:
                     log.info('markers %s: %s', f['id'], str(e)[:200])
-                    intro = credits = None
+                    intro, credits = {'src': 'error'}, None    # not picked again by the query above
                 save_markers(f['id'], intro, credits)
                 log.info('markers %s S%sE%s: intro=%s credits=%s', f['id'], f['season'], f['episode'],
-                         intro and (intro['start'], intro['end']), credits and credits['start'])
+                         intro and (intro.get('start'), intro.get('end')), credits and credits['start'])
                 continue
             f = db.q1('SELECT * FROM media_file m WHERE missing=0 AND live IS NULL AND duration > 60 AND NOT EXISTS '
                       '(SELECT 1 FROM trick t WHERE t.media_id=m.id) ORDER BY added_at DESC LIMIT 1')
