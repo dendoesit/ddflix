@@ -143,9 +143,10 @@ async def quick_reference(f):
     os.makedirs(SUB_DIR, exist_ok=True)
     out = os.path.join(SUB_DIR, '%d_%s.quick.vtt' % (f['id'], k))
     t0 = time.time()
+    # -t on the output: on the input ffmpeg still reads the whole file when only a subtitle stream is mapped
     try:
-        rc, _, err = await library.run(['nice', '-n', '10', 'ffmpeg', '-nostdin', '-loglevel', 'error', '-y', '-t', str(QUICK),
-                                        '-i', f['path'], '-map', '0:%s' % k[1:], '-f', 'webvtt', out], timeout=240)
+        rc, _, err = await library.run(['nice', '-n', '10', 'ffmpeg', '-nostdin', '-loglevel', 'error', '-y',
+                                        '-i', f['path'], '-map', '0:%s' % k[1:], '-t', str(QUICK), '-f', 'webvtt', out], timeout=240)
         cues = parse(_read(out)) if rc == 0 and os.path.exists(out) else []
     except Exception as e:
         log.info('quick ref %d: %s', f['id'], str(e)[:100])
