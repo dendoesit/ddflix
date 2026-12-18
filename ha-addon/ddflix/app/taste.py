@@ -506,8 +506,8 @@ def foryou(pid):
             if (st['last_s'], st['last_e']) > (f['season'], f['episode']):
                 if st['last_s'] == f['season']:
                     n = st['last_e'] - f['episode']
-                    note = '%d episod%s nou%s · S%d E%d din %s' % (n, '' if n == 1 else 'e', '' if n == 1 else 'i', st['last_s'],
-                                                                  st['last_e'], ro_date(st['last_air']))
+                    note = '%s · S%d E%d din %s' % ('1 episod nou' if n == 1 else '%d episoade noi' % n, st['last_s'], st['last_e'],
+                                                  ro_date(st['last_air']))
                 else:
                     note = 'Sezonul %d a apărut · ultimul episod %s' % (st['last_s'], ro_date(st['last_air']))
                 new.append((st['last_air'], imdb, note))
