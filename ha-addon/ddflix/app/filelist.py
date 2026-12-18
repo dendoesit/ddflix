@@ -144,6 +144,13 @@ async def downloads_for(imdb=None):
         if imdb and (not row or row['imdb'] != imdb):
             continue
         out.append(dl_out(t, row))
+    # the show / film name from the library, so the list reads "Dexter: Resurrection" rather than the release file name
+    ids = list({d['imdb'] for d in out if d['imdb']})
+    if ids:
+        names = {r['imdb']: (r['name'], r['year']) for r in db.q('SELECT imdb, name, year FROM title WHERE imdb IN (%s)' % ','.join('?' * len(ids)), ids)}
+        for d in out:
+            if d['imdb'] in names:
+                d['title'], d['year'] = names[d['imdb']]
     # season packs: each episode's own progress / time left (sequential download: later episodes wait for earlier ones)
     from . import live
     for d in out:

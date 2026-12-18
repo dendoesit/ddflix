@@ -452,7 +452,8 @@
         d.items.forEach(function (x) {
           var e = document.createElement('div'); e.className = 'dl';
           var se = x.season != null ? 'Sezonul ' + x.season + (x.episode != null ? ', episodul ' + x.episode : x.episodes && x.episodes.length ? (x.episodes.length === 1 ? ', episodul ' : ', episoadele ') + x.episodes.join(', ') : ' (tot sezonul)') : '';
-          e.innerHTML = (x.imdb ? '<img alt="" src="' + img('poster', x.imdb, 200) + '">' : '') + '<div class="i"><div class="n">' + esc(se || x.name) + '</div><div class="r">' + esc(x.name) + ' · ' + gb(x.size) + '</div>' +
+          var sub = [se || (x.title && x.year) || '', gb(x.size)].filter(Boolean).join(' · ');
+          e.innerHTML = (x.imdb ? '<img alt="" src="' + img('poster', x.imdb, 200) + '">' : '') + '<div class="i"><div class="n">' + esc(x.title || se || (x.name || '').replace(/\.(mkv|mp4|avi)$/i, '').replace(/[._]+/g, ' ')) + '</div><div class="r">' + esc(x.title ? sub : x.name + ' · ' + gb(x.size)) + '</div>' +
             '<div class="s">' + esc(dlInfo(x)) + '</div>' + (x.state === 'done' ? '' : '<div class="prog"><i style="width:' + Math.max(2, Math.round(x.progress * 100)) + '%"></i></div>') + '</div>';
           if (x.imdb) e.onclick = function () { location.hash = '#/t/' + encodeURIComponent(x.imdb); };
           var ac = document.createElement('div'); ac.className = 'da';
@@ -922,7 +923,8 @@
   function fail(e) { app.innerHTML = '<p class="pad err">' + esc(e.message) + '</p>'; }
   function route() {
     var h = location.hash.replace(/^#\/?/, ''), parts = h.split('/');
-    [].forEach.call(document.querySelectorAll('nav a'), function (a) { var k = a.getAttribute('href').replace('#/', ''); a.className = (k === parts[0].split('?')[0] || (!k && !parts[0])) ? 'on' : ''; });
+    [].forEach.call(document.querySelectorAll('nav a'), function (a) { var k = a.getAttribute('href').replace('#/', ''); a.classList.toggle('on', k === parts[0].split('?')[0] || (!k && !parts[0])); });
+    document.getElementById('set-top').classList.toggle('on', parts[0].split('?')[0] === 'settings');
     document.getElementById('top').hidden = !TOKEN;
     var pc = /[?&]code=([A-Za-z0-9-]+)/.exec(h); if (pc) LS.set('dd_paircode', pc[1]);  // before the login: it must survive it
     if (!TOKEN || !API) return loginView(!API ? 'Lipsește adresa serverului' : '');
@@ -930,6 +932,7 @@
     if (LS.get('dd_paircode') && parts[0].split('?')[0] !== 'settings') { var c0 = LS.get('dd_paircode'); location.hash = '#/settings?code=' + c0; return; }
     var me = document.getElementById('me'); me.innerHTML = avatar(PROF); me.title = PROF.name + ' · schimbă profilul';
     document.getElementById('set-tab').hidden = PROF.kind === 'kids';
+    document.getElementById('set-top').hidden = PROF.kind === 'kids';
     document.getElementById('fy-tab').hidden = PROF.kind === 'kids';
     document.body.classList.toggle('kids', PROF.kind === 'kids');
     if (!DL.t) dlPoll();
