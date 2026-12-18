@@ -194,6 +194,18 @@ async def build_home(request):
         fl = db.q('SELECT * FROM title WHERE name IN (%s) AND (type=? OR ? IS NULL)' % ','.join('?' * len(pats)), pats + [typ, typ])
         row('follow', 'Seriale urmărite', [t for t in fl if allowed(p, t)])
     kids = bool(p and p['kind'] == 'kids')
+    from . import taste
+    favs = []
+    if p and not kids:
+        # taste.py: Bingers export / profile + ratings and what was watched here -> what people with the same titles watch
+        try:
+            cs = cards_for(p, [c['imdb'] for c in taste.candidates(p['id'], typ)][:40], agg)
+            if len(cs) >= 4:
+                rows.append({'key': 'taste', 'title': 'Recomandate pentru tine', 'items': cs, 'link': ''})
+            favs = [(f, taste.similar_of(p['id'], f)) for f in taste.favourites(p['id'], typ)]
+        except Exception as e:  # recommendations never break the home page
+            import logging
+            logging.getLogger('taste').warning('home: %s', str(e)[:150])
     specs = discover.kids_rows(typ) if kids else discover.home_rows(typ)
     results = await asyncio.gather(*[discover.row_ids(kind, t, g) for _, _, kind, t, g in specs])
     hero_ids = []
@@ -213,6 +225,11 @@ async def build_home(request):
         if kind == 'pop':
             hero_ids += ids[:8]
     if p and not kids:
+        for i, (fav, sim) in enumerate(favs):
+            cs = cards_for(p, sim, agg)
+            if len(cs) >= 4:
+                rows.insert(min(len(rows), 3 + 3 * i), {'key': 'likes:' + fav['imdb'], 'title': 'Pentru că îți place ' + fav['name'],
+                                                         'items': cs[:30], 'link': ''})
         recent = db.q('SELECT DISTINCT m.imdb FROM progress pr JOIN media_file m ON m.id=pr.media_id WHERE pr.profile_id=? '
                       'ORDER BY pr.updated_at DESC LIMIT 6', (p['id'],)) if 'updated_at' in progress_cols() else []
         done = 0

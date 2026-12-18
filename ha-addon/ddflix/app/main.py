@@ -6,7 +6,7 @@ import time
 
 from aiohttp import web
 
-from . import admin, auth, diag, lite, catalog, config, db, discover, extra, filelist, library, markers, play, live, rss, subs
+from . import admin, auth, diag, lite, catalog, config, db, discover, extra, filelist, library, markers, play, live, rss, subs, taste
 
 log = logging.getLogger('main')
 STATIC = os.path.join(os.path.dirname(__file__), 'static')
@@ -50,6 +50,7 @@ async def start_jobs(app):
         every('watch', filelist.watch_job, 2 * 3600, 600),
         every('subs', subs.job, 600, 240),
         every('live', live.job, 10, 15),
+        every('taste', taste.job, 12 * 3600, 400),
     )]
 
 
@@ -68,6 +69,7 @@ def make_app():
     app = web.Application(middlewares=[auth.guard], client_max_size=2 * 1024 * 1024)
     auth.routes(app)
     catalog.routes(app)
+    taste.routes(app)
     extra.routes(app)
     markers.routes(app)
     play.routes(app)
