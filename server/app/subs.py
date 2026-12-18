@@ -87,11 +87,12 @@ def _score(rs, cs, r, off, tol=0.4):
     return n / max(1, len(cs))
 
 
-def align(ref, cand):
+def align(ref, cand, until=None):
     """-> (score 0..1, ratio, offset) of the map t -> t*ratio + offset that lands most candidate cue starts on reference cue
-    starts (frame-rate changes + a constant shift: different logos / recaps / release sources)."""
+    starts (frame-rate changes + a constant shift: different logos / recaps / release sources).
+    until: the reference only covers the first `until` seconds (quick reference): score only the candidate cues in that span."""
     rs = sorted(c[0] for c in ref)
-    cs = [c[0] for c in cand]
+    cs = [c[0] for c in cand if until is None or c[0] < until * 0.92]
     if len(rs) < 20 or len(cs) < 20:
         return 0.0, 1.0, 0.0
     sample = cs[::max(1, len(cs) // 250)]
@@ -127,15 +128,59 @@ def _fresh(p, f):
     return os.path.exists(p) and os.path.getmtime(p) >= (f['mtime'] or 0)
 
 
+QUICK = 600  # seconds of the file read for a quick timing reference
+
+
+async def quick_reference(f):
+    """(cues, seconds covered) of the first 10 minutes of a subtitle track that came with the file, read straight away (seconds,
+    not the whole-file read): enough to sync a downloaded Romanian subtitle to, so it is there while the episode starts."""
+    from . import play
+    tracks = sorted([s for s in play.sub_list(f) if s['src'] == 'embedded' and not s['forced']],
+                    key=lambda s: (s['lang'] != 'eng', s['sdh']))
+    if not tracks:
+        return None
+    k = tracks[0]['key']
+    os.makedirs(SUB_DIR, exist_ok=True)
+    out = os.path.join(SUB_DIR, '%d_%s.quick.vtt' % (f['id'], k))
+    t0 = time.time()
+    try:
+        rc, _, err = await library.run(['nice', '-n', '10', 'ffmpeg', '-nostdin', '-loglevel', 'error', '-y', '-t', str(QUICK),
+                                        '-i', f['path'], '-map', '0:%s' % k[1:], '-f', 'webvtt', out], timeout=240)
+        cues = parse(_read(out)) if rc == 0 and os.path.exists(out) else []
+    except Exception as e:
+        log.info('quick ref %d: %s', f['id'], str(e)[:100])
+        cues = []
+    finally:
+        try:
+            os.remove(out)
+        except OSError:
+            pass
+    log.info('quick ref %d: %d cues in %.0fs', f['id'], len(cues), time.time() - t0)
+    return (cues, QUICK) if len(cues) >= 20 else None
+
+
+_EXQ = set()
+
+
 async def extract_embedded(f):
     """All embedded text tracks in one read of the file (the player gets them instantly afterwards)."""
+    if f['id'] in _EXQ:
+        return
+    _EXQ.add(f['id'])
+    try:
+        await _extract_embedded(f)
+    finally:
+        _EXQ.discard(f['id'])
+
+
+async def _extract_embedded(f):
     from . import play
     os.makedirs(SUB_DIR, exist_ok=True)
     keys = [s['key'] for s in play.sub_list(f) if s['src'] == 'embedded']
     todo = [k for k in keys if not _fresh(cache_path(f, k), f) and cache_path(f, k) not in play.SUB_PENDING]
     if not todo:
         return
-    # one whole-file read at a time; while a title plays, read at 2x real time so the NAS keeps up with the stream
+    # one whole-file read at a time; while a title plays, read at ~12 MB/s so the NAS keeps up with the stream
     # (four 4K extractions at once plus a download starved a 4K episode until the TV gave up)
     async with _ex_lock():
         await _extract(f, todo, play)
@@ -154,7 +199,7 @@ async def _extract(f, todo, play):
     todo = [k for k in todo if not _fresh(cache_path(f, k), f)]
     if not todo:
         return
-    slow = ['-readrate', '2'] if play.busy() else []
+    slow = ['-readrate', '%.1f' % _readrate(f)] if play.busy() else []
     args = ['nice', '-n', '10', 'ffmpeg', '-nostdin', '-loglevel', 'error', '-y'] + slow + ['-i', f['path']]
     outs = []
     for k in todo:
@@ -173,6 +218,16 @@ async def _extract(f, todo, play):
     finally:
         for o in outs:
             play.SUB_PENDING.discard(o)
+
+
+def _readrate(f):
+    """ffmpeg read speed (x real time) that reads ~12 MB/s whatever the bitrate: a 1080p episode in ~4 min, a 4K one in ~11,
+    leaving the NAS enough for the stream (2x real time took half an hour on a 4K episode: subtitles 'never' came)."""
+    try:
+        bps = os.path.getsize(f['path']) / max(60.0, f['duration'] or 0)
+    except OSError:
+        return 2.0
+    return max(2.0, min(60.0, 12e6 / max(bps, 1.0)))
 
 
 def _read(p):
@@ -268,7 +323,7 @@ def sidecar(f, lang):
     return '%s.%s.srt' % (stem, SUFFIX[lang])
 
 
-async def fetch_lang(s, f, lang, items, ref):
+async def fetch_lang(s, f, lang, items, ref, until=None):
     """Best subtitle of `lang` for this file -> (cues, info) or (None, reason)."""
     fname = os.path.basename(f['path'])
     fps = _fps(f)
@@ -285,7 +340,7 @@ async def fetch_lang(s, f, lang, items, ref):
         if len(cues) < 50:
             continue
         if ref:
-            sc, r, off = await asyncio.get_running_loop().run_in_executor(None, align, ref, cues)
+            sc, r, off = await asyncio.get_running_loop().run_in_executor(None, align, ref, cues, until)
             if best is None or sc > best[0]:
                 best = (sc, shift(cues, r, off), {'id': it.get('id'), 'rel': it.get('movieReleaseName'), 'score': round(sc, 2),
                                                    'ratio': round(r, 4), 'offset': round(off, 2)})
@@ -319,17 +374,22 @@ async def process(f, front=False):
     from . import play
     # someone is watching another file: leave its whole-file read for later (the job retries when nobody watches)
     later = bool(play.busy() and play.ACTIVE.get('mid') != f['id'])
-    if not f['live'] and not later:
-        await extract_embedded(f)
     missing = [l for l in WANT if l not in have_langs(f)]
     info = {}
+    # downloads first (seconds), synced to the first 10 minutes of a track that came with the file; the whole-file read of the
+    # embedded tracks comes after (minutes): Romanian used to wait for it and arrived half an hour into the episode
     if missing and f['imdb'].startswith('tt') and (f['season'] is None or f['episode'] is not None):
         try:
+            quick = None
+            if not f['live'] and not later and reference(f) is None:
+                quick = await quick_reference(f)
             async with aiohttp.ClientSession(headers={'User-Agent': 'DDflix/1.0'}) as s:
                 items = await candidates(s, f)
                 for lang in missing:
-                    ref = reference(f)
-                    cues, why = await fetch_lang(s, f, lang, items, ref)
+                    ref, until = reference(f), None
+                    if ref is None and quick:
+                        ref, until = quick
+                    cues, why = await fetch_lang(s, f, lang, items, ref, until)
                     if cues is None:
                         info[lang] = why
                         continue
@@ -348,6 +408,8 @@ async def process(f, front=False):
         except Exception as e:
             info['error'] = str(e)[:150]
             log.warning('subs %d: %s', f['id'], info['error'])
+    if not f['live'] and not later:
+        await extract_embedded(f)
     left = [l for l in WANT if l not in have_langs(f)]
     row = db.q1('SELECT tries FROM sub_state WHERE media_id=?', (f['id'],))
     tries = (row['tries'] if row else 0) + (1 if left else 0)

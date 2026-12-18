@@ -379,7 +379,8 @@
       var cues = r.status === 200 ? BF.vtt.parse(r.text) : [];
       if (r.status === 200 && (r.headers.get('X-Subs-Pending') || !cues.length)) {
         if (announce && !tries) BF.toast(BF.t('p.subwait', { l: subLabel(key) }));
-        if (tries < 60) st.subT = setTimeout(function () { if (P.st === st && st.sub === want) loadSub(want, announce, tries + 1); }, 3000);
+        // the whole-file read of a 4K episode can take ~10 min: keep waiting (3 s for the first minute, then 10 s), ~30 min in all
+        if (tries < 200) st.subT = setTimeout(function () { if (P.st === st && st.sub === want) loadSub(want, announce, tries + 1); }, tries < 20 ? 3000 : 10000);
         else BF.toast(BF.t('p.suberr', { l: subLabel(key) }));
         return;
       }
@@ -403,7 +404,7 @@
   }
   function watchSubs(st, n) {
     n = n || 0;
-    if (P.st !== st || n > 40) return;
+    if (P.st !== st || n > 300) return;
     st.subW = setTimeout(function () {
       if (P.st !== st) return;
       A.media(st.m.id).then(function (m) {

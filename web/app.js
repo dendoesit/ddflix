@@ -742,7 +742,7 @@
     // the server is still preparing / downloading subtitles (Romanian, English): refresh the list, switch to the preferred one
     var n = 0;
     (function tick() {
-      if (P.st !== st || P.el.hidden || ++n > 40) return;
+      if (P.st !== st || P.el.hidden || ++n > 300) return;
       setTimeout(function () {
         if (P.st !== st || P.el.hidden) return;
         q('/api/media/' + st.mid).then(function (m) {
@@ -772,7 +772,7 @@
         if (gen !== SUBGEN || P.st !== st) return;
         if (/^WEBVTT\s*$/.test(txt.trim())) {
           if (announce && !tries) toast('Se pregătește subtitrarea ' + subLabel(key) + '…');
-          if (++tries < 60) st.subT = setTimeout(go, 3000); else toast('Subtitrarea ' + subLabel(key) + ' nu s-a putut pregăti');
+          if (++tries < 200) st.subT = setTimeout(go, tries < 20 ? 3000 : 10000); else toast('Subtitrarea ' + subLabel(key) + ' nu s-a putut pregăti');
           return;
         }
         showSub(st, txt);

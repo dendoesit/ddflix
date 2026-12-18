@@ -835,7 +835,11 @@ async def sub(request):
     if os.path.exists(out) and os.path.getmtime(out) >= (f['mtime'] or 0):
         with open(out, encoding='utf-8', errors='replace') as fh:
             return web.Response(text=fh.read(), headers=hdr)
-    if out not in SUB_PENDING:
+    if idx is not None:
+        # an embedded track: the one throttled whole-file read (all tracks at once), never a second full-speed read beside it
+        from . import subs
+        asyncio.ensure_future(subs.extract_embedded(f))
+    elif out not in SUB_PENDING:
         SUB_PENDING.add(out)
         asyncio.ensure_future(extract(f, src, out, idx))
     hdr.update({'Retry-After': '10', 'X-Subs-Pending': '1', 'Cache-Control': 'no-store'})
