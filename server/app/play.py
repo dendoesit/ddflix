@@ -509,7 +509,7 @@ async def play_ping(request):
     s = SESS.get(request.match_info['sid'])
     if not s:
         return jerr(410, 'gone', alive=False)
-    s['last'] = time.time()
+    s['last'] = ACTIVE['at'] = time.time()  # a direct-play TV makes one long file request: its pings keep "someone is watching" true
     return jok({'alive': True, 'until': s['dur']})
 
 
@@ -884,8 +884,17 @@ async def progress(request):
     dur = float(b.get('duration') or f['duration'] or 0)
     watched = bool(b.get('watched') or b.get('credits') or (dur and pos >= 0.9 * dur))
     old = prog_of(p['id'], f['id'])
+    if pos > 0:
+        ACTIVE['at'] = time.time()  # players save every 10 s while playing: that is "someone is watching" too
     if pos < 30 and not b.get('watched'):
         watched = False
+        if old and (old['watched'] or (old['position'] or 0) > 30):
+            # opened for a moment / closed right at the start: never wipe where you were or that you saw it
+            log.info('progress p%s m%s: kept %.0fs%s (save at %.1fs ignored)', p['id'], f['id'], old['position'] or 0, ' watched' if old['watched'] else '', pos)
+            pos, dur, watched = old['position'], old['duration'] or dur, bool(old['watched'])
+    if not old or bool(old['watched']) != watched or abs(pos - (old['position'] or 0)) > 120:
+        log.info('progress p%s m%s S%sE%s: %.0fs -> %.0fs / %.0fs%s', p['id'], f['id'], f['season'], f['episode'],
+                 (old['position'] or 0) if old else -1, pos, dur, ' WATCHED' if watched else '')
     sub_key = old['sub_key'] if old else None
     if 'sub' in b and b.get('subManual'):
         sub_key = b['sub'] or ''
