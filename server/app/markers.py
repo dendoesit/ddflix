@@ -22,7 +22,7 @@ FP_ITEM = 4096 / 3 / 11025          # seconds per chromaprint item (algorithm 1,
 HEAD_S, TAIL_S = 900, 420           # fingerprint the first 15 min and the last 7 min
 TRICK_DIR = os.path.join(config.DATA_DIR, 'trick')
 TI, TCOLS, TROWS, TW = 10, 10, 10, 320
-V = 2
+V = 3   # 3: point chapters (Preview Start / openCreditStart ...) and chapter recaps
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS marker(media_id INTEGER PRIMARY KEY, intro_start REAL, intro_end REAL, intro_src TEXT, intro_conf REAL,
@@ -39,6 +39,11 @@ def schema():
     if not _schema['ok']:
         with db._lock:
             db.conn().executescript(SCHEMA)
+            for col in ('recap_start', 'recap_end'):
+                try:
+                    db.conn().execute('ALTER TABLE marker ADD COLUMN %s REAL' % col)
+                except Exception:
+                    pass
         _schema['ok'] = True
 
 
@@ -61,20 +66,49 @@ INTRO_RE = re.compile(r'\b(intro|opening|op|generic de (inceput|început)|title 
 CRED_RE = re.compile(r'\b(credits|end ?credits|ending|ed|outro|generic( de final)?)\b', re.I)
 
 
+RECAP_RE = re.compile(r'\b(recap|previously( on)?|preview)\b', re.I)
+# streaming releases (Paramount+, Max, ...) mark points instead of spans: "Preview Start" / "Preview End", "openCreditStart" ...
+POINT_RE = re.compile(r'(preview|recap|previouslyon|previously|opencredits?|openingcredits?|intro|opening|titlesequence|'
+                      r'closingcredits?|endcredits?)(start|begin|end)$')
+
+
+def parse_chapters(chs):
+    """ffprobe chapters -> (intro, credits, recap), each {start, end, src, conf} or None."""
+    intro = credits = recap = None
+    pts = {'recap': {}, 'intro': {}, 'credits': {}}
+    for c in chs or []:
+        title = (c.get('tags') or {}).get('title') or ''
+        st, en = float(c.get('start_time') or 0), float(c.get('end_time') or 0)
+        m = POINT_RE.match(re.sub(r'[^a-z]', '', title.lower()))
+        if m:
+            w = m.group(1)
+            kind = 'recap' if w.startswith(('preview', 'recap', 'previously')) else 'credits' if w.startswith(('closing', 'end')) else 'intro'
+            pts[kind].setdefault('e' if m.group(2) == 'end' else 's', st)
+            continue
+        if not intro and INTRO_RE.search(title) and en > st:
+            intro = {'start': round(st, 2), 'end': round(en, 2), 'src': 'chapters', 'conf': 0.9}
+        elif not recap and RECAP_RE.search(title) and en > st and st < 300:
+            recap = {'start': round(st, 2), 'end': round(en, 2), 'src': 'chapters', 'conf': 0.9}
+        elif CRED_RE.search(title) and st > 0:
+            credits = {'start': round(st, 2), 'end': round(en, 2) if en else None, 'src': 'chapters', 'conf': 0.9}
+    p = pts['recap']
+    if 's' in p and p.get('e', 0) > p['s'] and p['s'] < 300:
+        recap = {'start': round(p['s'], 2), 'end': round(p['e'], 2), 'src': 'chapters', 'conf': 0.9}
+    p = pts['intro']
+    if 's' in p and p.get('e', 0) > p['s']:
+        intro = {'start': round(p['s'], 2), 'end': round(p['e'], 2), 'src': 'chapters', 'conf': 0.9}
+    p = pts['credits']
+    if 's' in p and not credits:
+        credits = {'start': round(p['s'], 2), 'end': None, 'src': 'chapters', 'conf': 0.9}
+    return intro, credits, recap
+
+
 async def chapters(path):
     try:
         d = json.loads(await run(['ffprobe', '-v', 'error', '-show_chapters', '-of', 'json', path], 60))
     except Exception:
-        return None, None
-    intro = credits = None
-    for c in d.get('chapters') or []:
-        title = (c.get('tags') or {}).get('title') or ''
-        st, en = float(c.get('start_time') or 0), float(c.get('end_time') or 0)
-        if not intro and INTRO_RE.search(title) and en > st:
-            intro = {'start': round(st, 2), 'end': round(en, 2), 'src': 'chapters', 'conf': 0.9}
-        elif CRED_RE.search(title) and st > 0:
-            credits = {'start': round(st, 2), 'end': round(en, 2) if en else None, 'src': 'chapters', 'conf': 0.9}
-    return intro, credits
+        return None, None, None
+    return parse_chapters(d.get('chapters'))
 
 
 async def fingerprint(f, part):
@@ -128,13 +162,13 @@ def common(a, b, min_s, max_s):
 
 
 async def episode_markers(f):
-    intro, credits = await chapters(f['path'])
+    intro, credits, recap = await chapters(f['path'])
     if f['season'] is None or (intro and credits):
-        return intro, credits
+        return intro, credits, recap
     sib = db.q('SELECT id, path, duration, season, episode FROM media_file WHERE imdb=? AND season=? AND missing=0 AND live IS NULL AND id<>? '
                'ORDER BY ABS(COALESCE(episode,0)-?) LIMIT 2', (f['imdb'], f['season'], f['id'], f['episode'] or 0))
     if not sib:
-        return intro, credits
+        return intro, credits, recap
     dur = f['duration'] or 0
     best_i = best_c = None
     for s in sib:
@@ -155,14 +189,15 @@ async def episode_markers(f):
         base = max(0, dur - TAIL_S)
         st, en = base + best_c[0] * FP_ITEM, base + best_c[1] * FP_ITEM
         credits = {'start': round(st, 2), 'end': None if dur - en < 20 else round(en, 2), 'src': 'chromaprint', 'conf': 0.7}
-    return intro, credits
+    return intro, credits, recap
 
 
-def save_markers(mid, intro, credits):
-    i, c = intro or {}, credits or {}
+def save_markers(mid, intro, credits, recap=None):
+    i, c, r = intro or {}, credits or {}, recap or {}
     db.x('INSERT OR REPLACE INTO marker(media_id, intro_start, intro_end, intro_src, intro_conf, credits_start, credits_end, credits_src, '
-         'credits_conf, v, done_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
-         (mid, i.get('start'), i.get('end'), i.get('src'), i.get('conf'), c.get('start'), c.get('end'), c.get('src'), c.get('conf'), V, db.now()))
+         'credits_conf, recap_start, recap_end, v, done_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',
+         (mid, i.get('start'), i.get('end'), i.get('src'), i.get('conf'), c.get('start'), c.get('end'), c.get('src'), c.get('conf'),
+          r.get('start'), r.get('end'), V, db.now()))
 
 
 # ---------------- recap ("previously on"): the first minutes repeat lines of earlier episodes. Found from subtitle text only
@@ -243,7 +278,10 @@ def markers_out(mid):
     schema()
     r = db.q1('SELECT * FROM marker WHERE media_id=?', (mid,))
     f = db.q1('SELECT * FROM media_file WHERE id=?', (mid,))
-    rc = recap_of(f) if f else None
+    if r and r['recap_end'] is not None:   # the file's own chapters say exactly where the recap is
+        rc = {'start': r['recap_start'], 'end': r['recap_end'], 'src': 'chapters', 'conf': 0.9}
+    else:
+        rc = recap_of(f) if f else None
     if not r:
         return {'intro': None, 'credits': None, 'recap': rc, 'v': V} if rc else None
     intro = {'start': r['intro_start'], 'end': r['intro_end'], 'src': r['intro_src'], 'conf': r['intro_conf']} if r['intro_end'] else None
@@ -341,13 +379,13 @@ async def job():
                       's.season=m.season AND s.id<>m.id AND s.missing=0 AND s.live IS NULL))) ORDER BY added_at DESC LIMIT 1', (V,))
             if f:
                 try:
-                    intro, credits = await episode_markers(f)
+                    intro, credits, recap = await episode_markers(f)
                 except Exception as e:
                     log.info('markers %s: %s', f['id'], str(e)[:200])
-                    intro, credits = {'src': 'error'}, None    # not picked again by the query above
-                save_markers(f['id'], intro, credits)
-                log.info('markers %s S%sE%s: intro=%s credits=%s', f['id'], f['season'], f['episode'],
-                         intro and (intro.get('start'), intro.get('end')), credits and credits['start'])
+                    intro, credits, recap = {'src': 'error'}, None, None    # not picked again by the query above
+                save_markers(f['id'], intro, credits, recap)
+                log.info('markers %s S%sE%s: intro=%s credits=%s recap=%s', f['id'], f['season'], f['episode'],
+                         intro and (intro.get('start'), intro.get('end')), credits and credits['start'], recap and (recap['start'], recap['end']))
                 continue
             f = db.q1('SELECT * FROM media_file m WHERE missing=0 AND live IS NULL AND duration > 60 AND NOT EXISTS '
                       '(SELECT 1 FROM trick t WHERE t.media_id=m.id) ORDER BY added_at DESC LIMIT 1')

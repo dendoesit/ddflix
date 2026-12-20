@@ -297,6 +297,8 @@
     var pill = s.kind === 'intro' || s.kind === 'recap' || s.kind === 'credits' ? s.kind : s.kind === 'nextpill' ? 'next' : null, sk = q('.p-skip');
     if (pill !== C.skipShown) {
       C.skipShown = pill; C.skipTo = s.to; C.skipArm = pill && pill !== 'next' ? Date.now() + 8000 : 0; // next pill: no focus steal, Up only
+      // the recap pill shows right at the start, while the controls are still up: OK must skip, not pause
+      if (pill && pill !== 'next' && C.shown) C.zone = 'skip';
       if (pill) sk.textContent = BF.t(pill === 'intro' ? 'p.skipintro' : pill === 'recap' ? 'p.skiprecap' : pill === 'next' ? 'p.nextpill' : 'p.skipcredits');
       sk.classList.toggle('on', !!pill); if (!pill) { sk.classList.remove('foc'); sk.classList.remove('dim'); }
       if (!pill && C.zone === 'skip') C.zone = 'timeline';
@@ -307,7 +309,8 @@
     else if (s.kind !== 'next' && C.upnext) closeUn(false);
     if (C.upnext) { var freeze = st.paused || !!st.stallAt || !!C.sheet; if (freeze && C.upnext.run) unStop(); else if (!freeze && !C.upnext.run) unStart(); }
   }
-  function skipArmed() { return !!C.skipShown && ((!C.shown && Date.now() < C.skipArm) || (C.shown && C.zone === 'skip')); }
+  // skip recap / intro / credits: OK skips for as long as the pill is on screen (controls hidden), not only its first 8 s
+  function skipArmed() { return !!C.skipShown && ((!C.shown && (C.skipShown !== 'next' || Date.now() < C.skipArm)) || (C.shown && C.zone === 'skip')); }
   function paintSkip() { var sk = q('.p-skip'), f = skipArmed(); sk.classList.toggle('foc', f); sk.classList.toggle('dim', !f); }
   function doSkip() {
     var st = P.st, kind = C.skipShown; if (!kind) return;
