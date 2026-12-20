@@ -233,11 +233,13 @@ async def media(request):
     da = next((a['n'] for a in au if a['default']), 0)
     if pr and pr['audio_n'] is not None and pr['audio_n'] < len(au):
         da = pr['audio_n']
-    ds = None
-    if pr and pr['sub_key'] is not None and (pr['sub_key'] == '' or any(s['key'] == pr['sub_key'] for s in su)):
+    # the last hand-picked subtitle on this show wins (pick English once -> every episode of the season gets English)
+    ser = series_sub(pid, f, su)
+    ps = pref_sub(prefs, su, au, da) if ser is None else (ser or None)
+    if ser is None and pr and pr['sub_key'] is not None and (pr['sub_key'] == '' or any(s['key'] == pr['sub_key'] for s in su)):
         ds = pr['sub_key'] or None
     else:
-        ds = pref_sub(prefs, su, au, da)
+        ds = ps
     from . import subs
     sp = subs.want(f)
     out = media_out(f, pr)
@@ -260,7 +262,7 @@ async def media(request):
     out.update({'imdb': f['imdb'], 'title': t['name'] if t else '', 'episodeName': ep_name, 'audio': au, 'subs': su, 'defaultAudio': da,
                 'defaultSub': ds, 'subStyle': prefs.get('subStyle'), 'nextMedia': nxt, 'profile': pid, 'markers': markers.markers_out(f['id']), 'trickplay': markers.trick_out(f['id']),
                 'rating': rt['value'] if rt else 0, 'resolution': '%dp' % (f['height'] or 0), 'subsPending': sp,
-                'prefSub': pref_sub(prefs, su, au, da)})
+                'prefSub': ps})
     return jok(out)
 
 
@@ -272,6 +274,31 @@ def pref_sub(prefs, su, au, da):
             if not any(a['n'] == da and a['lang'] == lang3(lang) for a in au):
                 return c[0]['key']
             return None
+    return None
+
+
+def series_sub(pid, f, su):
+    """The subtitle last picked by hand on an episode of this show (this season first, then any season), carried over by
+    language to this episode: a key, '' (subtitles off), or None (no choice yet, or that language is not here yet)."""
+    if not pid or f['season'] is None:
+        return None
+    rows = db.q('SELECT pr.media_id, pr.sub_key, m.season FROM progress pr JOIN media_file m ON m.id=pr.media_id '
+                'WHERE pr.profile_id=? AND m.imdb=? AND m.season IS NOT NULL AND m.missing=0 AND pr.sub_key IS NOT NULL '
+                'ORDER BY (m.season=?) DESC, pr.updated_at DESC LIMIT 6', (pid, f['imdb'], f['season']))
+    for r in rows:
+        if r['sub_key'] == '':
+            return ''
+        if r['media_id'] == f['id']:
+            if any(s['key'] == r['sub_key'] for s in su):
+                return r['sub_key']
+            continue
+        src_f = media_file(r['media_id'])
+        s0 = next((s for s in sub_list(src_f) if s['key'] == r['sub_key']), None) if src_f else None
+        if not s0:
+            continue
+        c = [s for s in su if s['lang'] == s0['lang'] and s['forced'] == s0['forced']]
+        c.sort(key=lambda s: s['sdh'] != s0['sdh'])
+        return c[0]['key'] if c else None
     return None
 
 
