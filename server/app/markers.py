@@ -22,7 +22,7 @@ FP_ITEM = 4096 / 3 / 11025          # seconds per chromaprint item (algorithm 1,
 HEAD_S, TAIL_S = 900, 420           # fingerprint the first 15 min and the last 7 min
 TRICK_DIR = os.path.join(config.DATA_DIR, 'trick')
 TI, TCOLS, TROWS, TW = 10, 10, 10, 320
-V = 3   # 3: point chapters (Preview Start / openCreditStart ...) and chapter recaps
+V = 4   # 3: point chapters (Preview Start / openCreditStart ...) and chapter recaps; 4: chapter credits moved back to the black
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS marker(media_id INTEGER PRIMARY KEY, intro_start REAL, intro_end REAL, intro_src TEXT, intro_conf REAL,
@@ -47,7 +47,7 @@ def schema():
         _schema['ok'] = True
 
 
-async def run(args, timeout, binary=False):
+async def run(args, timeout, binary=False, stderr=False):
     p = await asyncio.create_subprocess_exec('nice', '-n', '15', *args, stdin=asyncio.subprocess.DEVNULL,
                                              stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
     try:
@@ -58,6 +58,8 @@ async def run(args, timeout, binary=False):
         raise RuntimeError('timeout')
     if p.returncode != 0:
         raise RuntimeError(err.decode('utf-8', 'replace')[-300:])
+    if stderr:
+        return err.decode('utf-8', 'replace')
     return out if binary else out.decode('utf-8', 'replace')
 
 
@@ -109,6 +111,24 @@ async def chapters(path):
     except Exception:
         return None, None, None
     return parse_chapters(d.get('chapters'))
+
+
+BLACK_RE = re.compile(r'black_start:([\d.]+) black_end:([\d.]+)')
+
+
+async def black_before(f, c):
+    """Streaming releases put their "Credits" point where the next-episode prompt goes, often 10 s into the end credits (white
+    text on black). Returns where the picture went black, if that black run covers the point (keyframes only, about 30 decoded
+    frames), else None."""
+    s0 = max(0.0, c - 60)
+    err = await run(['ffmpeg', '-nostdin', '-hide_banner', '-nostats', '-skip_frame', 'nokey', '-ss', '%.2f' % s0, '-i', f['path'],
+                     '-t', '65', '-map', '0:v:0', '-an', '-sn', '-vf', 'blackdetect=d=3:pix_th=0.10', '-f', 'null', '-'], 300, stderr=True)
+    pt = c - s0
+    for a, b in BLACK_RE.findall(err):
+        a, b = float(a), float(b)
+        if a < pt - 1 and b >= pt - 0.5:
+            return round(s0 + a, 2)
+    return None
 
 
 async def fingerprint(f, part):
@@ -163,6 +183,15 @@ def common(a, b, min_s, max_s):
 
 async def episode_markers(f):
     intro, credits, recap = await chapters(f['path'])
+    dur = f['duration'] or 0
+    if credits and credits.get('start') and dur and dur - credits['start'] < 240:
+        try:
+            b = await black_before(f, credits['start'])
+            if b is not None:
+                log.info('markers %s: credits %.1f -> %.1f (black)', f['id'], credits['start'], b)
+                credits = dict(credits, start=b)
+        except Exception as e:
+            log.info('markers %s: blackdetect %s', f['id'], str(e)[:200])
     if f['season'] is None or (intro and credits):
         return intro, credits, recap
     sib = db.q('SELECT id, path, duration, season, episode FROM media_file WHERE imdb=? AND season=? AND missing=0 AND live IS NULL AND id<>? '
