@@ -8,7 +8,7 @@ import time
 
 import aiohttp
 
-from . import config, db, library, rss
+from . import config, db, library, rss, trash
 from .util import body, jerr, jok
 
 log = logging.getLogger('filelist')
@@ -320,7 +320,7 @@ def aired_episodes(imdb, season):
     return sorted(e for e in eps if e)
 
 
-async def missing_plan(imdb, season, k4):
+async def missing_plan(imdb, season, k4, skip=()):
     """-> [(release, episode-or-None)] for the aired episodes of `season` that are neither on the NAS nor downloading.
     Whole season missing + a pack -> the pack; otherwise each episode from its own release or, if FileList only has the pack,
     from the pack with just that file selected."""
@@ -330,11 +330,11 @@ async def missing_plan(imdb, season, k4):
         return []  # the whole pack is already coming
     busy = {d['episode'] for d in act if d.get('episode') is not None} | {e for d in act for e in (d.get('episodes') or [])}
     aired = aired_episodes(imdb, season)
-    todo = [e for e in aired if e not in have and e not in busy]
+    todo = [e for e in aired if e not in have and e not in busy and e not in skip]
     if not todo:
         return []
     pack = pick(imdb, season, None, k4)
-    if pack and not have and not busy:
+    if pack and not have and not busy and not skip:
         return [(pack, None)]
     out = []
     for e in todo:
@@ -411,7 +411,7 @@ async def watch_job():
             async with aiohttp.ClientSession() as s_:
                 await library.ensure_title(s_, imdb, '', None, 'series')  # fresh air dates
             for season in sorted({w['season']} | {x for x in [latest_season(imdb)] if x and x >= w['season']}):
-                plan = await missing_plan(imdb, season, k4)
+                plan = await missing_plan(imdb, season, k4, trash.deleted_eps(imdb, season))
                 if plan:
                     log.info('watch %s S%d: %d new', imdb, season, len(plan))
                     await run_plan(imdb, plan, None)

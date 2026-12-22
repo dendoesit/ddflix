@@ -8,7 +8,7 @@ import time
 import aiohttp
 from aiohttp import web
 
-from . import catalog, config, db, filelist, library, rss
+from . import catalog, config, db, filelist, library, rss, trash
 from .util import body, jerr, jok
 
 log = logging.getLogger('extra')
@@ -285,10 +285,27 @@ async def downloads_delete(request):
     async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=15)) as s:
         q = rss.Qbt(s)
         await q.prepare()
-        await q.call('POST', 'torrents/delete', data={'hashes': h, 'deleteFiles': 'true' if files else 'false'})
+        paths, rows, t = [], [], None
+        if files:
+            t = next(iter(await q.call('GET', 'torrents/info', params={'hashes': h}) or []), None)
+            if not t:
+                return jerr(404, 'Descărcarea nu mai e în listă')
+            names = [f['name'] for f in await q.files(h)]
+            paths = await asyncio.get_event_loop().run_in_executor(None, trash.collect, t.get('save_path') or '', names, h)
+            rows = trash.rows_of(paths)
+            from . import play
+            if play.busy() and play.ACTIVE.get('mid') in {r['id'] for r in rows}:
+                return jerr(409, 'Cineva se uită chiar acum la asta. Șterge după ce termină.')
+        await q.call('POST', 'torrents/delete', data={'hashes': h, 'deleteFiles': 'false'})
+    d = db.q1('SELECT imdb FROM download WHERE hash=?', (h,))
     db.x('DELETE FROM download WHERE hash=?', (h,))
     filelist._torrents['at'] = 0
-    return jok({'ok': True})
+    if not files:
+        return jok({'ok': True})
+    moved, size, failed = await trash.discard(paths, rows, t.get('name'), (d and d['imdb']) or next((r['imdb'] for r in rows), None))
+    if failed:
+        return jerr(500, 'Scos din listă, dar %d fișiere nu s-au putut șterge de pe NAS' % len(failed))
+    return jok({'ok': True, 'files': moved, 'bytes': size})
 
 
 def routes(app):

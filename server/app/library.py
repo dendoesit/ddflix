@@ -216,7 +216,8 @@ async def ensure_title(session, imdb, pname, pyear, ptype):
 def walk_media():
     out = []
     for root, dirs, files in os.walk(config.MEDIA_DIR):
-        dirs[:] = [d for d in dirs if not d.startswith('.') and d.lower() not in ('sample', 'samples', 'extras', 'featurettes')]
+        # '#recycle' / '@eaDir': the NAS's own folders; a deleted film must not come back from the recycle bin
+        dirs[:] = [d for d in dirs if d[0] not in '.#@' and d.lower() not in ('sample', 'samples', 'extras', 'featurettes')]
         for f in files:
             lf = f.lower()
             if lf.endswith(VIDEO_EXT) and 'sample' not in lf and not lf.startswith('.'):

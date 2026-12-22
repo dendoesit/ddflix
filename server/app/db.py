@@ -42,6 +42,7 @@ CREATE TABLE IF NOT EXISTS watch(imdb TEXT PRIMARY KEY, season INTEGER, created_
 CREATE INDEX IF NOT EXISTS progress_recent ON progress(profile_id, updated_at);
 CREATE TABLE IF NOT EXISTS download(hash TEXT PRIMARY KEY, release_id INTEGER, imdb TEXT, season INTEGER, episode INTEGER, name TEXT,
   device_id INTEGER, added_at INTEGER);
+CREATE TABLE IF NOT EXISTS deleted(imdb TEXT, season INTEGER, episode INTEGER, at INTEGER, PRIMARY KEY(imdb, season, episode));
 CREATE TABLE IF NOT EXISTS play_event(id INTEGER PRIMARY KEY, at INTEGER, media_id INTEGER, kind TEXT, mode TEXT, detail TEXT);
 CREATE TABLE IF NOT EXISTS imdb_rating(tconst TEXT PRIMARY KEY, rating REAL, votes INTEGER);
 CREATE TABLE IF NOT EXISTS ep_rating(parent TEXT, season INTEGER, episode INTEGER, rating REAL, votes INTEGER, PRIMARY KEY(parent, season, episode));

@@ -460,10 +460,11 @@
           var mk = function (label, fn) { var b = document.createElement('button'); b.className = 'btn sec sm'; b.textContent = label; b.onclick = function (ev) { ev.stopPropagation(); fn(); }; ac.appendChild(b); };
           if (x.state === 'paused') mk('▶ Reia', function () { q('/api/downloads/' + x.id + '/resume', { body: {} }).then(function () { toast('Reluat'); }, function (e) { toast(e.message); }); });
           else if (x.state !== 'done') mk('⏸ Pauză', function () { q('/api/downloads/' + x.id + '/pause', { body: {} }).then(function () { toast('Pus pe pauză'); }, function (e) { toast(e.message); }); });
-          mk(x.state === 'done' ? 'Scoate din listă' : '✕ Anulează', function () {
-            var files = x.state !== 'done' && confirm('Anulezi descărcarea „' + (x.name || '') + '”? Fișierul parțial se șterge de pe NAS.');
-            if (x.state !== 'done' && !files) return;
-            q('/api/downloads/' + x.id + (files ? '?files=1' : ''), { method: 'DELETE' }).then(function () { toast(files ? 'Anulat' : 'Scos din listă (fișierul rămâne pe NAS)'); }, function (e) { toast(e.message); });
+          mk(x.state === 'done' ? '🗑 Șterge' : '✕ Anulează', function () {
+            // out of the list = off the NAS (kept 7 days in the NAS recycle bin, then really deleted by the server)
+            var done = x.state === 'done', nm = '„' + (x.title || x.name || '') + '”' + (se ? ', ' + se.charAt(0).toLowerCase() + se.slice(1) : '');
+            if (!confirm(done ? 'Ștergi ' + nm + ' de pe NAS? (' + gb(x.size) + ')\nDispare din DDflix acum, iar spațiul se eliberează după 7 zile.' : 'Anulezi descărcarea ' + nm + '? Ce s-a descărcat se șterge de pe NAS.')) return;
+            q('/api/downloads/' + x.id + '?files=1', { method: 'DELETE' }).then(function () { toast(done ? 'Șters' : 'Anulat'); }, function (e) { toast(e.message); });
           });
           e.appendChild(ac);
           list.appendChild(e);
