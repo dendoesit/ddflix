@@ -388,8 +388,8 @@
   var DL = { items: [], t: null, seen: null };
   function dlInfo(x) {
     if (x.state === 'done') return '✓ Descărcat — gata de vizionat';
-    if (x.state === 'queued') return 'În coadă…';
     if (x.adding) return 'Descărcat · se adaugă în bibliotecă…';
+    if (x.state === 'queued') return 'În coadă…';
     if (x.state === 'paused') return 'Pe pauză · ' + Math.round(x.progress * 100) + '%';
     if (x.state === 'error') return 'Eroare la descărcare';
     var eta = x.eta > 0 && x.eta < 8640000 ? ' · ' + (x.eta >= 3600 ? Math.floor(x.eta / 3600) + ' h ' : '') + Math.ceil((x.eta % 3600) / 60) + ' min rămase' : '';
@@ -412,8 +412,22 @@
     // one episode of a season pack: that episode's own progress / time left, not the whole pack's
     if (x && ep && x.eps && x.eps[ep]) { var e = x.eps[ep]; x = Object.assign({}, x, { progress: e.progress, eta: e.eta, state: e.progress >= 1 ? 'done' : x.state }); }
     if (!x) { if (!el.getAttribute('data-started')) el.hidden = true; return; }
+    if (x.state !== 'done') el.setAttribute('data-was', '1');
+    else if (el.getAttribute('data-was') || el.getAttribute('data-started')) toPlay(el, k, x);
     el.hidden = false; el.className = 'dlp' + (x.state === 'done' ? ' done' : '');
     el.innerHTML = '<span>' + esc(dlInfo(x)) + '</span>' + (x.state === 'done' ? '' : '<i><b style="width:' + Math.max(2, Math.round(x.progress * 100)) + '%"></b></i>');
+  }
+  // the download that was running on this page is ready: its progress bar turns into the play button
+  function toPlay(el, k, x) {
+    if (el.getAttribute('data-play')) return;
+    el.setAttribute('data-play', '1');
+    var p = k.split('|');
+    q('/api/playable/' + encodeURIComponent(p[0])).then(function (d) {
+      var f = (d.files || []).filter(function (f) { return p[2] ? String(f.season) === p[1] && String(f.episode) === p[2] : p[1] === '' && f.season == null; })[0];
+      if (!f) { if (p[2] || x.season == null) el.removeAttribute('data-play'); return; }  // asked again at the next poll
+      var b = document.createElement('button'); b.className = 'btn' + (p[2] ? ' sm' : ''); b.textContent = '▶ Redă'; b.onclick = function () { play(f.id, x.title || x.name); };
+      el.replaceWith(b);
+    }, function () { el.removeAttribute('data-play'); });
   }
   function dlPoll(now) {
     clearTimeout(DL.t);

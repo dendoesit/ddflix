@@ -118,7 +118,10 @@ async def torrents():
                 _torrents['items'] = await rss.Qbt(s).list()
         except Exception as e:
             log.info('qbt list: %s', config.mask(e))
-            _torrents['items'] = []
+            if time.time() - _torrents.get('ok', 0) > 60:  # one missed answer: keep the last list, or the TV stops following the download
+                _torrents['items'] = []
+        else:
+            _torrents['ok'] = time.time()
         _torrents['at'] = time.time()
     return _torrents['items']
 
@@ -157,6 +160,11 @@ async def downloads_for(imdb=None):
             # complete, but not playable for a few seconds more: still "in progress" for the apps, never "not on the server"
             d.update(state='queued', adding=True, eta=None, speed=0)
         out.append(d)
+    # just asked for, not in qBittorrent's list yet: shown from the first second, or the TV goes back to "Descarcă" and stays there
+    known = {t.get('hash') for t in ts}
+    out = [{'id': h, 'state': 'queued', 'progress': 0, 'name': r['name'], 'size': None, 'eta': None, 'speed': 0, 'imdb': r['imdb'],
+            'season': r['season'], 'episode': r['episode'], 'episodes': ep_selection(h) or None, 'releaseId': r['release_id']}
+           for h, r in rows.items() if h not in known and (r['added_at'] or 0) > time.time() - 60 and (not imdb or r['imdb'] == imdb)] + out
     # the show / film name from the library, so the list reads "Dexter: Resurrection" rather than the release file name
     ids = list({d['imdb'] for d in out if d['imdb']})
     if ids:
