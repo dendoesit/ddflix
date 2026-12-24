@@ -3,6 +3,7 @@ API: https://filelist.io/api.php?username=..&passkey=..&action=search-torrents&t
 import asyncio
 import json
 import logging
+import os
 import re
 import time
 
@@ -132,6 +133,14 @@ def dl_out(t, row):
             'episode': row['episode'] if row else None, 'episodes': sel or None, 'releaseId': row['release_id'] if row else None}
 
 
+def in_library(t):
+    """False only for a torrent that finished in the last 10 minutes and has no file in the library yet."""
+    if time.time() - (t.get('completion_on') or 0) > 600:
+        return True
+    p = os.path.normpath(t.get('content_path') or os.path.join(t.get('save_path') or '', t.get('name') or ''))
+    return bool(db.q1('SELECT 1 FROM media_file WHERE missing=0 AND (path=? OR substr(path, 1, ?)=?) LIMIT 1', (p, len(p) + 1, p + os.sep)))
+
+
 async def downloads_for(imdb=None):
     rows = {r['hash']: r for r in db.q('SELECT * FROM download')}
     out = []
@@ -143,7 +152,11 @@ async def downloads_for(imdb=None):
         row = rows.get(t.get('hash'))
         if imdb and (not row or row['imdb'] != imdb):
             continue
-        out.append(dl_out(t, row))
+        d = dl_out(t, row)
+        if d['state'] == 'done' and row and not in_library(t):
+            # complete, but not playable for a few seconds more: still "in progress" for the apps, never "not on the server"
+            d.update(state='queued', adding=True, eta=None, speed=0)
+        out.append(d)
     # the show / film name from the library, so the list reads "Dexter: Resurrection" rather than the release file name
     ids = list({d['imdb'] for d in out if d['imdb']})
     if ids:
@@ -459,7 +472,10 @@ async def live_titles(session, q):
                 out.append((m['id'], typ, m.get('name'), m.get('releaseInfo')))
     for imdb, typ, name, yr in out:
         ym = re.match(r'(\d{4})', str(yr or ''))
-        await library.ensure_title(session, imdb, name, int(ym.group(1)) if ym else None, typ)
+        try:
+            await library.ensure_title(session, imdb, name, int(ym.group(1)) if ym else None, typ)
+        except Exception as e:  # one title never breaks the search
+            log.warning('live search %s: %s', imdb, config.mask(e)[:120])
     # only titles that really have a poster (obscure ones without art showed up as broken pictures); misses are cached
     ids = [x[0] for x in out]
     got = await asyncio.gather(*[asyncio.wait_for(library.image_path('poster', i), 10) for i in ids], return_exceptions=True)

@@ -232,11 +232,55 @@ async def job():
             asyncio.ensure_future(library.scan())
         elif not os.path.exists(r['path'] + '.!qB'):
             db.x('UPDATE media_file SET live=NULL, missing=1 WHERE id=?', (r['id'],))  # cancelled
+    for t in ts:
+        k = (t.get('hash'), t.get('completion_on') or 0)
+        if (t.get('progress') or 0) >= 1 and k not in _linked and time.time() - k[1] < 3600:
+            _linked.add(k)
+            asyncio.ensure_future(link(t, rows.get(t['hash'])))
     for h, (t, row) in active.items():
         try:
             await offer(h, t, row)
         except Exception as e:
             log.warning('live %s: %s', h[:8], config.mask(e)[:150])
+
+
+_linked = set()  # (hash, finished at) of torrents whose files went into the library (or are on their way there)
+_tries = {}
+
+
+async def link(t, row):
+    """A torrent that finished before offer() saw it (a short film takes under a minute): its files go into the library now."""
+    h = t['hash']
+    k = (h, t.get('completion_on') or 0)
+    try:
+        i = await info(h, 0)
+        if not i:
+            raise RuntimeError('no torrent info')
+        sp, new = i['t'].get('save_path') or t.get('save_path') or '', []
+        for f in videos(i):
+            p = os.path.normpath(os.path.join(sp, f['name']))
+            if not p.startswith(os.path.normpath(config.MEDIA_DIR) + os.sep):
+                continue
+            if not os.path.exists(p) and os.path.exists(p + '.!qB'):
+                raise RuntimeError('not renamed yet')
+            r = db.q1('SELECT missing FROM media_file WHERE path=?', (p,))
+            if os.path.exists(p) and (not r or r['missing']):
+                new.append(p)
+                if row and row['imdb']:
+                    db.set_setting('manual:' + p, row['imdb'])  # the title it was downloaded for
+        if not new:
+            return
+        n = await library.add_files(new)
+        log.info('finished %s: %d of %d file(s) added to the library', (t.get('name') or h)[:60], n, len(new))
+        from . import catalog
+        catalog._home_cache.clear()
+        if n < len(new):
+            raise RuntimeError('%d file(s) not readable yet' % (len(new) - n))
+    except Exception as e:
+        _tries[k] = _tries.get(k, 0) + 1
+        log.info('link %s (try %d): %s', h[:8], _tries[k], config.mask(e)[:120])
+        if _tries[k] < 6:
+            _linked.discard(k)  # again at the next tick
 
 
 _reann = {}

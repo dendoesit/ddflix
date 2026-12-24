@@ -389,6 +389,7 @@
   function dlInfo(x) {
     if (x.state === 'done') return '✓ Descărcat — gata de vizionat';
     if (x.state === 'queued') return 'În coadă…';
+    if (x.adding) return 'Descărcat · se adaugă în bibliotecă…';
     if (x.state === 'paused') return 'Pe pauză · ' + Math.round(x.progress * 100) + '%';
     if (x.state === 'error') return 'Eroare la descărcare';
     var eta = x.eta > 0 && x.eta < 8640000 ? ' · ' + (x.eta >= 3600 ? Math.floor(x.eta / 3600) + ' h ' : '') + Math.ceil((x.eta % 3600) / 60) + ' min rămase' : '';
@@ -459,7 +460,7 @@
           var ac = document.createElement('div'); ac.className = 'da';
           var mk = function (label, fn) { var b = document.createElement('button'); b.className = 'btn sec sm'; b.textContent = label; b.onclick = function (ev) { ev.stopPropagation(); fn(); }; ac.appendChild(b); };
           if (x.state === 'paused') mk('▶ Reia', function () { q('/api/downloads/' + x.id + '/resume', { body: {} }).then(function () { toast('Reluat'); }, function (e) { toast(e.message); }); });
-          else if (x.state !== 'done') mk('⏸ Pauză', function () { q('/api/downloads/' + x.id + '/pause', { body: {} }).then(function () { toast('Pus pe pauză'); }, function (e) { toast(e.message); }); });
+          else if (x.state !== 'done' && !x.adding) mk('⏸ Pauză', function () { q('/api/downloads/' + x.id + '/pause', { body: {} }).then(function () { toast('Pus pe pauză'); }, function (e) { toast(e.message); }); });
           mk(x.state === 'done' ? '🗑 Șterge' : '✕ Anulează', function () {
             // out of the list = off the NAS (kept 7 days in the NAS recycle bin, then really deleted by the server)
             var done = x.state === 'done', nm = '„' + (x.title || x.name || '') + '”' + (se ? ', ' + se.charAt(0).toLowerCase() + se.slice(1) : '');

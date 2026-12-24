@@ -283,7 +283,22 @@ async def browse(request):
     page = max(1, int(qy.get('page') or 1))
     genres = sorted({g for t in ts for g in (db.jl(t['genres'], []) or [])})
     sl = ts[(page - 1) * 48: page * 48]
-    return jok({'items': [card(t, agg[t['imdb']]) for t in sl], 'more': len(ts) > page * 48, 'genres': genres})
+    items = [card(t, agg[t['imdb']]) for t in sl]
+    if sort == 'added' and not (g or qy.get('res') or qy.get('hdr') or qy.get('rosub') or qy.get('min_rating')):
+        # "Descărcate": what is downloading right now comes first, with its progress
+        act = {}
+        for d in await filelist.downloads_for():
+            if d['imdb'] and d['state'] in ('downloading', 'queued', 'paused'):
+                act.setdefault(d['imdb'], round(100 * (d['progress'] or 0)))
+        for c in items:
+            if c['imdb'] in act:
+                c.update(downloading=True, progress=act[c['imdb']])
+        if page == 1:
+            new = [c for c in cards_for(p, [i for i in act if i not in agg], agg) if not qy.get('type') or c['type'] == qy['type']]
+            for c in new:
+                c.update(downloading=True, progress=act[c['imdb']])
+            items = new + items
+    return jok({'items': items, 'more': len(ts) > page * 48, 'genres': genres})
 
 
 async def browse_all(request):

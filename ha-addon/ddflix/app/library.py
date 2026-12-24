@@ -167,7 +167,7 @@ async def ensure_title(session, imdb, pname, pyear, ptype):
     t = db.now()
     if imdb.startswith('loc:'):
         if not row:
-            db.x('INSERT INTO title(imdb, type, name, year, first_seen, meta_at) VALUES(?,?,?,?,?,?)', (imdb, ptype, pname, pyear, t, t))
+            db.x('INSERT OR IGNORE INTO title(imdb, type, name, year, first_seen, meta_at) VALUES(?,?,?,?,?,?)', (imdb, ptype, pname, pyear, t, t))
         return
     m = None
     for typ in (ptype, 'movie' if ptype == 'series' else 'series'):
@@ -180,7 +180,7 @@ async def ensure_title(session, imdb, pname, pyear, ptype):
             log.warning('cinemeta meta %s: %s', imdb, e)
     if not m:
         if not row:
-            db.x('INSERT INTO title(imdb, type, name, year, first_seen) VALUES(?,?,?,?,?)', (imdb, ptype, pname, pyear, t))
+            db.x('INSERT OR IGNORE INTO title(imdb, type, name, year, first_seen) VALUES(?,?,?,?,?)', (imdb, ptype, pname, pyear, t))
         return
     years = re.findall(r'\d{4}', str(m.get('releaseInfo') or m.get('year') or ''))
     trailer = None
@@ -206,7 +206,8 @@ async def ensure_title(session, imdb, pname, pyear, ptype):
         db.x('UPDATE title SET type=?, name=?, year=?, year_end=?, description=?, genres=?, cast_=?, director=?, imdb_rating=?, '
              'runtime_min=?, released=?, poster_url=?, background_url=?, logo_url=?, videos=?, meta_at=? WHERE imdb=?', vals + (imdb,))
     else:
-        db.x('INSERT INTO title(type, name, year, year_end, description, genres, cast_, director, imdb_rating, runtime_min, released, '
+        # OR IGNORE: two searches typed one after the other fetch the same new title at the same time
+        db.x('INSERT OR IGNORE INTO title(type, name, year, year_end, description, genres, cast_, director, imdb_rating, runtime_min, released, '
              'poster_url, background_url, logo_url, videos, meta_at, imdb, first_seen) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
              vals + (imdb, t))
         db.x('UPDATE title SET trailer_yt=? WHERE imdb=?', (trailer or '', imdb))
@@ -237,6 +238,45 @@ async def scan(force_meta=False):
             STATUS['lastScan'] = db.now()
 
 
+async def ingest(session, p, st, k):
+    """Probe one file, match it to a title and store its row (k = the row it already has, if any)."""
+    pr = await probe(p)
+    if not pr:
+        return False
+    s = probe_summary(pr)
+    info = parse(os.path.relpath(p, config.MEDIA_DIR))
+    manual = db.get_setting('manual:' + p)
+    imdb = manual or await match(session, info['name'], info['year'], info['type'])
+    if not imdb:
+        return False
+    if k:
+        db.x('UPDATE media_file SET imdb=?, season=?, episode=?, duration=?, width=?, height=?, hdr=?, vcodec=?, size=?, mtime=?, '
+             'missing=0, probe=?, ext_subs=?, kf=NULL, pname=?, pyear=?, ptype=?, live=NULL WHERE id=?',
+             (imdb, info['season'], info['episode'], s['duration'], s['width'], s['height'], s['hdr'], s['vcodec'], st.st_size,
+              st.st_mtime, json.dumps(pr), json.dumps(ext_subs(p)), info['name'], info['year'], info['type'], k['id']))
+    else:
+        db.x('INSERT INTO media_file(path, imdb, season, episode, duration, width, height, hdr, vcodec, size, mtime, added_at, probe, '
+             'ext_subs, pname, pyear, ptype) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+             (p, imdb, info['season'], info['episode'], s['duration'], s['width'], s['height'], s['hdr'], s['vcodec'], st.st_size,
+              st.st_mtime, db.now(), json.dumps(pr), json.dumps(ext_subs(p)), info['name'], info['year'], info['type']))
+    await ensure_title(session, imdb, info['name'], info['year'], info['type'])
+    return True
+
+
+async def add_files(paths):
+    """Finished downloads go into the library at once, instead of waiting for the next scan (every 10 minutes): until then
+    a film that had just finished was neither downloading nor there."""
+    n = 0
+    async with _scan_lock:
+        async with aiohttp.ClientSession() as session:
+            for p in paths:
+                k = db.q1('SELECT id, path, mtime, imdb, missing, live FROM media_file WHERE path=?', (p,))
+                if (k and not k['missing']) or not os.path.exists(p):
+                    continue
+                n += bool(await ingest(session, p, os.stat(p), k))
+    return n
+
+
 async def _scan(force_meta):
     paths = await asyncio.get_event_loop().run_in_executor(None, walk_media)
     seen = set()
@@ -255,26 +295,7 @@ async def _scan(force_meta):
                 if k['missing']:
                     db.x('UPDATE media_file SET missing=0 WHERE id=?', (k['id'],))
                 continue
-            pr = await probe(p)
-            if not pr:
-                continue
-            s = probe_summary(pr)
-            info = parse(os.path.relpath(p, config.MEDIA_DIR))
-            manual = db.get_setting('manual:' + p)
-            imdb = manual or await match(session, info['name'], info['year'], info['type'])
-            if not imdb:
-                continue
-            if k:
-                db.x('UPDATE media_file SET imdb=?, season=?, episode=?, duration=?, width=?, height=?, hdr=?, vcodec=?, size=?, mtime=?, '
-                     'missing=0, probe=?, ext_subs=?, kf=NULL, pname=?, pyear=?, ptype=?, live=NULL WHERE id=?',
-                     (imdb, info['season'], info['episode'], s['duration'], s['width'], s['height'], s['hdr'], s['vcodec'], st.st_size,
-                      st.st_mtime, json.dumps(pr), json.dumps(ext_subs(p)), info['name'], info['year'], info['type'], k['id']))
-            else:
-                db.x('INSERT INTO media_file(path, imdb, season, episode, duration, width, height, hdr, vcodec, size, mtime, added_at, probe, '
-                     'ext_subs, pname, pyear, ptype) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
-                     (p, imdb, info['season'], info['episode'], s['duration'], s['width'], s['height'], s['hdr'], s['vcodec'], st.st_size,
-                      st.st_mtime, db.now(), json.dumps(pr), json.dumps(ext_subs(p)), info['name'], info['year'], info['type']))
-            await ensure_title(session, imdb, info['name'], info['year'], info['type'])
+            await ingest(session, p, st, k)
         # refresh stale metadata for titles in the library
         for r in db.q('SELECT DISTINCT m.imdb, m.pname, m.pyear, m.ptype FROM media_file m LEFT JOIN title t ON t.imdb=m.imdb '
                       'WHERE m.missing=0 AND (t.imdb IS NULL OR t.meta_at IS NULL OR t.meta_at<?)', (db.now() - 3 * 86400,)):
